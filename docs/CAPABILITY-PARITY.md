@@ -41,7 +41,7 @@ The desktop exposes three distinct execution modes. The mode matters for parity:
 
 1. **Native** — runs in the Electron main process against the real OS/network (port scan, DNS/WHOIS/TLS, git, QEMU, pty, file forensics). The web browser **cannot** do these. Strictly superior.
 2. **Local-offline** — runs in the renderer with no network and no darknode.ai (the 73 `WT_NATIVE` tools: hashing, encoding, ciphers, generators, etc.). Equal in result to the web's client-side tools, superior in that it needs no page load and no network.
-3. **Replicated-external** — the `flagship` "Web tools" grid does **not** embed or reimplement the web apps. Each tile calls `S.openExternal("https://darknode.ai/...")`, opening the live website in the user's **system browser** (`renderer/app.js` ~L2055–2097; the app's own copy at L2097 reads: "larger platforms (PROMETHEUS, CITADEL, HYDRA…) open live from darknode.ai"). This is **weaker than web parity on the desktop surface**: it requires network + darknode.ai, runs outside the app window, and breaks the "function fully offline" requirement (DA-003). Any capability whose only desktop route is this grid is **effectively web-only**.
+3. **Replicated-external** — the `flagship` "Web tools" grid does **not** embed or reimplement the web apps. Each tile calls `S.openExternal("https://darknode.ai/...")`, opening the live website in the user's **system browser** (`renderer/app.js` ~L2055–2097; the app's own copy at L2097 said the larger platforms "open live from darknode.ai"). This is **weaker than web parity on the desktop surface**: it requires network + darknode.ai, runs outside the app window, and breaks the "function fully offline" requirement (DA-003). Any capability whose only desktop route is this grid is **effectively web-only**.
 
 ## Matrix
 
@@ -68,7 +68,6 @@ Parity legend: **>** desktop stronger · **=** equal · **<** desktop weaker · 
 | 17 | Announcements | in `auth.js` | yes | partial (2 references; no announcement feed reproduced) | partial | weaker/unconfirmed | **PARTIAL** |
 | 18 | Docs hub | `docs.js` | yes | `docs` section (native) + "Docs" web tool via external grid | Native/local | present | **=** |
 | 19 | Per-OS install command reference | `downloads.js` | yes | `update` section + flagship "Download Guide" external link | Local/external | present | **=** |
-| 20 | Flagship platforms (PROMETHEUS, SENTINEL EYE, HYDRA, AEGIS, VANGUARD, PHANTOM, CITADEL, ORACLE, SPECTRE, CRUCIBLE, NAVARCH, Security Dashboard) | `prometheus-web.js`, `sentinel-eye.js`, `hydra-engine.js`, `aegis-web.js`, `vanguard.js`, `phantom.js`, `citadel.js`, `oracle.js`, `spectre.js`, `crucible*.js`, `navarch.js`, `security-dashboard.js` | yes | only via `flagship` → external browser to darknode.ai | Replicated-external | no native implementation; opens website off-app | **GAP** |
 | 21 | AI assistant | `webai.js` (hosted proxy or local Ollama) | yes (Ollama local + hosted) | `home`/`agent`/`ai`: streaming across Ollama (local) + Claude + OpenAI-compatible + Darknode AI proxy | Native | desktop adds Claude + OpenAI-compatible engines + autonomous agent | **>** |
 | 22 | Accounts / sign-in / sync / owner admin | `auth.js`, `admin.js`, `saved.js`, Firestore rules | yes | none reproduced (no sign-in, no sync, no entitlement gate in app) | none | absent | **GAP** (addressed by DA-003) |
 | 23 | QEMU VM runner | — (web has none) | no | `vms` section + `vm:*` IPC | Native | desktop-only; web cannot | **>** (desktop-exclusive) |
@@ -83,14 +82,14 @@ Parity legend: **>** desktop stronger · **=** equal · **<** desktop weaker · 
 - **Desktop-exclusive advantages (web cannot do these):** rows 23–27 and the native modes of 4, 8, 12, 25, 28. These satisfy the "several exist on desktop that web cannot have" objective.
 - **Rows at or above parity:** 4, 5, 8, 11, 12, 13 (on-device), 14, 16, 18, 19, 21, 23–28.
 - **Rows NOT at parity (must close before program exit):**
-  - **GAP (web-only in practice):** 1 (192 platforms), 9 (private-cloud compose in-console), 20 (12 flagship platforms), 22 (accounts/sync/admin → DA-003).
+  - **GAP (web-only in practice):** 1 (192 platforms), 9 (private-cloud compose in-console), 22 (accounts/sync/admin → DA-003).
   - **PARTIAL:** 2 (only 73 of 902 mini-tools native; rest are external links), 10 (general report generator external), 15 (guided tour), 17 (announcements).
 
-The dominant finding: the desktop's `flagship` "Web tools" grid is **not** a native or embedded capability — it is a set of `openExternal` links to darknode.ai. Every capability whose only desktop route is that grid (rows 1, 9, 20, and the non-native remainder of 2 and 10) is therefore **weaker on desktop than on web** and **non-functional offline**, which directly contradicts the program objective ("no capability exists on web that is absent or weaker on desktop") and the DA-003 offline requirement.
+The dominant finding: the desktop's `flagship` "Web tools" grid is **not** a native or embedded capability — it is a set of `openExternal` links to darknode.ai. Every capability whose only desktop route is that grid (rows 1, 9, and the non-native remainder of 2 and 10) is therefore **weaker on desktop than on web** and **non-functional offline**, which directly contradicts the program objective ("no capability exists on web that is absent or weaker on desktop") and the DA-003 offline requirement.
 
 ## What DA-001 establishes for later items
 
-- **DA-002 (native execution advantage):** close GAP rows by reimplementing the in-console web capabilities (private-cloud compose generate+execute, the general report generator, and the flagship platforms) as native or genuinely in-app surfaces, each backed by a test on the native path. The 802-tile external grid should be reduced in favor of in-app rendering.
+- **DA-002 (native execution advantage):** close GAP rows by reimplementing the in-console web capabilities (private-cloud compose generate+execute and the general report generator) as native or genuinely in-app surfaces, each backed by a test on the native path. The 802-tile external grid should be reduced in favor of in-app rendering.
 - **DA-003 (accounts/sync):** row 22 is the account/sync/admin gap; close without importing web's hard-coded-owner defect, and keep all local tool use working offline.
 - **DA-011 (god files):** the orphaned root `app.js` (dead code) must be removed/resolved; `renderer/app.js` (4,055 lines) and `main.js` (1,252 lines) are the two god files to decompose.
 
