@@ -110,7 +110,7 @@ group("defensive-only: no attack tooling anywhere in the package", () => {
   });
 
   test("the Web tools grid links none of the removed attack or Darknode OS pages", () => {
-    const app = readFileSync(join(ROOT, "renderer/app.js"), "utf8");
+    const app = readFileSync(join(ROOT, "renderer/app.js"), "utf8").replace(/\r\n/g, "\n");
     const block = app.match(/const GROUPS = \[\n([\s\S]*?)\n\s*\];/);
     assert.ok(block, "flagship() GROUPS found");
     const ids = [...block[1].matchAll(/\["([\w-]+)", "/g)].map((m) => m[1]);

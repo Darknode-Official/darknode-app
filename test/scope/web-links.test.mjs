@@ -13,7 +13,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const read = (f) => readFileSync(join(ROOT, f), "utf8");
+const read = (f) => readFileSync(join(ROOT, f), "utf8").replace(/\r\n/g, "\n"); // a Windows checkout has CRLF
 const SNAP = JSON.parse(read("test/fixtures/darknode-web-paths.json"));
 const ALIVE = new Set(SNAP.paths);
 
