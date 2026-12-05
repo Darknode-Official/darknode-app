@@ -71,7 +71,7 @@ group("scope.hosts: tool calls", () => {
 group("scope.hosts + ownership: what needs approval", () => {
   const IFS = { lo: [{ address: "127.0.0.1", netmask: "255.0.0.0", family: "IPv4" }], vboxnet0: [{ address: "192.168.56.1", netmask: "255.255.255.0", family: "IPv4" }] };
   const own = O.createOwnership({ store: O.memoryStore({ tokens: {}, verified: { "example.com": { method: "dns", at: Date.now() } } }), interfaces: IFS,
-    resolveTxt: async () => { throw new Error("ENODATA"); }, resolveAddrs: async () => [], fetchText: async () => ({ status: 404, body: "" }) });
+    resolveTxt: async () => { throw new Error("ENODATA"); }, fetchText: async () => ({ status: 404, body: "" }) });
   const refused = async (name, args) => { const out = []; for (const h of hostsInToolCall(name, args)) if (!(await own.check(h)).allow) out.push(h); return out; };
   test("this machine, the VM network and verified domains run; anything else asks", async () => {
     assert.deepEqual(await refused("run_command", { command: "nmap -sV localhost 192.168.56.101 www.example.com" }), []);

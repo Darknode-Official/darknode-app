@@ -12,7 +12,7 @@ const { auditVerify } = P;
 const IFS = { lo: [{ address: "127.0.0.1", netmask: "255.0.0.0", family: "IPv4" }], vboxnet0: [{ address: "192.168.56.1", netmask: "255.255.255.0", family: "IPv4" }] };
 function own(verified = {}) {
   return O.createOwnership({ store: O.memoryStore({ tokens: {}, verified }), interfaces: IFS, random: () => "tok",
-    resolveTxt: async () => { throw new Error("ENODATA"); }, resolveAddrs: async () => [], fetchText: async () => ({ status: 404, body: "" }) });
+    resolveTxt: async () => { throw new Error("ENODATA"); }, fetchText: async () => ({ status: 404, body: "" }) });
 }
 function withCwd(fn) { const cwd = mkdtempSync(join(tmpdir(), "dn-scope-")); return Promise.resolve(fn(cwd)).finally(() => rmSync(cwd, { recursive: true, force: true })); }
 

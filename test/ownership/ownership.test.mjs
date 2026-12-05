@@ -14,11 +14,10 @@ const IFS = {
   vboxnet0: [{ address: "192.168.56.1", netmask: "255.255.255.0", family: "IPv4" }],
 };
 let clock = 1_000_000_000_000;
-function make(dns = {}, files = {}, addrs = {}) {
+function make(dns = {}, files = {}, ifs = IFS) {
   return O.createOwnership({
-    interfaces: IFS, now: () => clock, random: () => "a1b2c3",
+    interfaces: ifs, now: () => clock, random: () => "a1b2c3",
     resolveTxt: async (n) => { if (!dns[n]) throw Object.assign(new Error("ENODATA"), { code: "ENODATA" }); return dns[n]; },
-    resolveAddrs: async (n) => addrs[n] || [],
     fetchText: async (u) => files[u] || { status: 404, body: "" },
   });
 }
@@ -101,12 +100,32 @@ group("ownership", () => {
     assert.equal((await make({}, { [url]: { status: 302, body: "darknode-verify=a1b2c3" } }).verify("example.com")).ok, false);
   });
 
-  test("a public IP is allowed while a verified domain points at it", async () => {
-    const own = make({ "_darknode-verify.example.com": [["darknode-verify=a1b2c3"]] }, {}, { "example.com": ["203.0.113.7", "2001:db8::7"] });
+  test("an IP address is refused even when a verified domain points at it", async () => {
+    // a domain's A record says nothing about who owns the address; only the verified name unlocks
+    const own = make({ "_darknode-verify.example.com": [["darknode-verify=a1b2c3"]] });
     await own.verify("example.com");
-    assert.equal((await own.check("203.0.113.7")).allow, true);
-    assert.equal((await own.check("[2001:db8::7]:443")).allow, true);
-    assert.equal((await own.check("203.0.113.8")).allow, false);
+    for (const t of ["203.0.113.7", "[2001:db8::7]:443", "https://203.0.113.7/", "::ffff:203.0.113.7"]) {
+      const r = await own.check(t);
+      assert.equal(r.allow, false, t);
+      assert.ok(/not this machine/.test(r.reason), t);
+    }
+    assert.equal((await own.check("example.com")).allow, true);
+  });
+
+  test("a virtual interface unlocks its network only when that network is private", async () => {
+    const pub = {
+      lo: IFS.lo,
+      docker0: [{ address: "203.0.113.1", netmask: "255.255.255.0", family: "IPv4" }], // public address on a bridge
+      virbr0: [{ address: "10.0.0.1", netmask: "240.0.0.0", family: "IPv4" }],         // 0.0.0.0/4: wider than 10/8
+      vboxnet0: [{ address: "100.64.5.1", netmask: "255.255.255.0", family: "IPv4" }], // CGNAT range counts
+    };
+    const own = make({}, {}, pub);
+    assert.equal((await own.check("203.0.113.1")).allow, true, "the interface's own address is this machine");
+    for (const t of ["203.0.113.7", "203.0.113.0/24", "10.0.0.9", "8.8.8.8", "0.0.0.0/4"]) assert.equal((await own.check(t)).allow, false, t);
+    assert.equal((await own.check("100.64.5.20")).allow, true);
+    assert.equal((await own.check("100.64.5.0/24")).allow, true);
+    assert.equal(O.isThisMachine("203.0.113.7", pub), false);
+    assert.equal(O.rangeOnThisMachine("203.0.113.0/25", pub), false);
   });
 
   test("a proof older than 30 days is checked again before it counts", async () => {

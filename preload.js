@@ -164,6 +164,12 @@ contextBridge.exposeInMainWorld("darknode", {
   ownershipList: () => ipcRenderer.invoke("ownership:list"),
   ownershipRemove: (domain) => ipcRenderer.invoke("ownership:remove", domain),
   ownershipCheck: (target) => ipcRenderer.invoke("ownership:check", target),
+  // Recon playbooks: main validates the target, gates it like a port scan, builds and runs the
+  // command; output streams on run:data / run:end under runId.
+  playbookList: () => ipcRenderer.invoke("playbook:list"),
+  playbookRun: (opts) => ipcRenderer.invoke("playbook:run", opts),
+  // nmap with fixed safe flags, gated in main like the port scanner.
+  nmapScan: (opts) => ipcRenderer.invoke("nmap:scan", opts),
   // Credential vault (DA-008): secrets are encrypted at rest with the OS user's
   // keychain key in the main process; the renderer only ever hands over / asks
   // for a named value and never writes ciphertext itself.

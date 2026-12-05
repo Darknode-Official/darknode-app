@@ -31,7 +31,38 @@ group("scope.wiring: proof of ownership in the app", () => {
 
   test("every gated handler awaits the gate", () => {
     for (const kind of ["scan", "fuzz", "http", "tls", "subdomains"]) assert.ok(main.includes('await scope().enforce("' + kind + '"'), kind);
-    assert.notOk(/[^t] scope\(\)\.enforce\(/.test(main.replace(/await scope\(\)\.enforce\(/g, "")), "no un-awaited enforce call");
+    const rest = main.replace(/await scope\(\)\.enforce\(/g, "").replace("(kind, host) => scope().enforce(kind, host)", "");
+    assert.notOk(/scope\(\)\.enforce\(/.test(rest), "no un-awaited enforce call");
+  });
+
+  test("playbooks run only through the main-process handler, gated before spawn", () => {
+    const h = main.indexOf('ipcMain.handle("playbook:run"');
+    assert.ok(h > 0, "playbook:run handler");
+    const body = main.slice(h, main.indexOf("ipcMain.handle(", h + 10));
+    const gate = body.indexOf("await preparePlaybook("), sp = body.indexOf("spawn(");
+    assert.ok(gate > 0 && sp > gate, "preparePlaybook (which enforces scan) runs before spawn");
+    assert.ok(body.indexOf("if (built.refused) return refusal(built.refused)") < sp, "a refusal returns before spawn");
+    assert.ok(preload.includes('ipcRenderer.invoke("playbook:run"'), "preload exposes playbook:run");
+    // the renderer holds no playbook commands and never hands one to the terminal
+    for (const frag of ["--top-ports", "gobuster dir", "subfinder -d", "nikto -h", "playbookCmd", "const PLAYBOOKS"]) assert.notOk(app.includes(frag), frag);
+    assert.ok(app.includes("S.playbookRun("), "renderer asks main to run it");
+  });
+
+  test("nmap runs only through main, gated on ownership before execFile, no SYN/OS options", () => {
+    const h = main.indexOf('ipcMain.handle("nmap:scan"');
+    assert.ok(h > 0, "nmap:scan handler");
+    const body = main.slice(h, main.indexOf("ipcMain.handle(", h + 10));
+    const gate = body.indexOf('await scope().enforce("scan", built.host)'), ex = body.indexOf("execFile(");
+    assert.ok(gate > 0 && ex > gate, "enforce(scan) before execFile");
+    assert.ok(body.indexOf("return refusal(g)") < ex, "a refusal returns before execFile");
+    assert.ok(preload.includes('ipcRenderer.invoke("nmap:scan"'), "preload exposes nmap:scan");
+    const t = app.indexOf("nmap_scan: {");
+    assert.ok(t > 0, "nmap_scan tool");
+    const tool = app.slice(t, app.indexOf("screenshot_vm:", t));
+    assert.ok(tool.includes("gated: true") && tool.includes("S.nmapScan("), "nmap_scan is ownership-gated through main");
+    assert.notOk(/flags/.test(tool), "no free-form flags param");
+    for (const frag of ["-sS", "SYN", "OS detection", "-O "]) assert.notOk(tool.includes(frag), frag);
+    assert.notOk(/SYN scan|OS detection|\bnmap -sS\b|nmap -O\b/.test(app), "no SYN/OS wording in the renderer");
   });
 
   test("the offensive tool launcher and its installer are gone", () => {

@@ -324,20 +324,30 @@ function saveOn() { try { return localStorage.getItem("s_save") === "1"; } catch
 function ghCfg() { try { return { token: DnSecrets.get("s_gh_token") || "", name: localStorage.getItem("s_gh_name") || "Darknode", email: localStorage.getItem("s_gh_email") || "darknode@local" }; } catch (_) { return { token: "", name: "Darknode", email: "darknode@local" }; } }
 function stamp(base) { const d = new Date(), p = (n) => String(n).padStart(2, "0"); return base + "-" + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + "-" + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds()); }
 function wrapSave(cmd, base) { if (!saveOn()) return cmd; return `mkdir -p ~/darknode-results && { ${cmd} ; } 2>&1 | tee ~/darknode-results/${stamp(base)}.log`; }
-const PLAYBOOKS = [
-  { id: "quick", name: "Quick recon", desc: "Host up + top-100 ports + whois.", steps: [["ping", "ping -c 3 {target}"], ["nmap top ports", "nmap -sV --top-ports 100 {target}"], ["whois", "whois {target}"]] },
-  { id: "fullport", name: "Full port scan", desc: "All 65535 ports, versions + default scripts.", steps: [["nmap full", "nmap -sV -sC -p- -T4 {target}"]] },
-  { id: "web", name: "Web recon", desc: "Fingerprint, WAF, vuln templates, dir brute.", steps: [["whatweb", "whatweb https://{target}"], ["wafw00f", "wafw00f https://{target}"], ["nuclei", "nuclei -u https://{target} -silent"], ["gobuster", "gobuster dir -u https://{target} -w /usr/share/wordlists/dirb/common.txt -q"], ["nikto", "nikto -h https://{target}"]] },
-  { id: "osint", name: "Subdomains & OSINT", desc: "Passive subdomains + live hosts + emails.", steps: [["subfinder", "subfinder -d {target} -silent"], ["httpx", "subfinder -d {target} -silent | httpx -title -status-code -silent"], ["theHarvester", "theHarvester -d {target} -b bing"]] },
-];
-function playbookCmd(pb) { return pb.steps.map(([l, c]) => `echo; echo '===== ${l} ====='; ${subTarget(c)}`).join(" ; "); }
-// A playbook chains scans, so it runs only against this machine or a verified domain.
-async function runPlaybook(pb) {
-  if (!pb) return;
+// Recon playbooks live in the main process (lib/scope/playbooks.js): it validates the target,
+// gates it like a port scan and builds the quoted command. The renderer only names one.
+let _pbList = null;
+async function playbookList() { if (!_pbList) { try { _pbList = await S.playbookList(); } catch (_) { _pbList = []; } } return _pbList || []; }
+if (S && S.playbookList) playbookList(); // warm the list for the command palette
+// Run playbook `id` against the target bar into `outEl`. Resolves when it has started (or was refused).
+async function runPlaybook(id, outEl, statusEl) {
   const t = targetVal();
-  if (!t) { _toast("Set a target in the bar first"); const tb = $("#target"); if (tb) tb.focus(); return; }
-  if (!await ensureOwned(t, "Playbook")) return;
-  go("runner", { cmd: wrapSave(playbookCmd(pb), "recon-" + pb.id) });
+  if (!t) { _toast("Set a target in the bar first"); const tb = $("#target"); if (tb) tb.focus(); return false; }
+  if (!await ensureOwned(t, "Playbook")) return false;
+  const runId = "pb" + (++RID);
+  outEl.hidden = false; outEl.textContent = "";
+  if (statusEl) statusEl.textContent = "starting...";
+  targets.set(runId, { out: outEl, status: statusEl });
+  let r; try { r = await S.playbookRun({ id, runId, target: t, save: saveOn() }); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
+  if (!r || !r.ok) {
+    targets.delete(runId);
+    if (statusEl) statusEl.textContent = "";
+    outEl.textContent = (r && r.error) || "Could not start the playbook.";
+    if (r && r.blocked) showOwnRefusal(t, { reason: r.error, howTo: r.howTo }, "Playbook");
+    return false;
+  }
+  if (statusEl) statusEl.textContent = "running against " + r.host + (r.log ? " (saving to " + r.log + ")" : "") + "...";
+  return true;
 }
 
 // ---- streamed command runner (routes output by id) ----
@@ -2337,21 +2347,19 @@ ${ollamaLine}`;
     el.onclick = (e) => { const cp = e.target.closest("[data-cp]"); if (cp) { navigator.clipboard?.writeText(cp.dataset.cp); cp.textContent = "copied"; setTimeout(() => (cp.textContent = "copy"), 1200); } };
   },
 
-  playbooks(el) {
-    el.innerHTML = `<h1>Recon playbooks</h1><p class="sub">Chained scans against the target bar, run in one terminal tab. They run against this machine, its VMs, or a domain you have verified in Settings. Turn on Save output (Settings) to log each run to ~/darknode-results.</p><div id="pbk"></div>`;
+  async playbooks(el, opts) {
+    el.innerHTML = `<h1>Recon playbooks</h1><p class="sub">Chained scans against the host in the target bar (one host name or IP address). They run against this machine, its VMs, or a domain you have verified in Settings. Turn on Save output (Settings) to log each run to ~/darknode-results.</p><div id="pbk"></div>`;
     const host = $("#pbk", el);
     if (!targetVal()) host.innerHTML = `<div class="run-status bad">Set a TARGET above first.</div>`;
-    host.insertAdjacentHTML("beforeend", PLAYBOOKS.map((pb) =>
-      `<div class="card"><h3 style="margin:0 0 4px">${esc(pb.name)}</h3><p class="muted" style="margin:0 0 8px">${esc(pb.desc)}</p>` +
-      `<pre class="out">${esc(pb.steps.map((s) => s[1]).join("\n"))}</pre>` +
-      `<div class="btns"><button class="btn sm" data-run="${pb.id}">Run against target</button><button class="btn ghost sm" data-copy="${pb.id}">copy</button></div></div>`).join(""));
-    host.onclick = (e) => {
-      const rb = e.target.closest("[data-run]"), cb = e.target.closest("[data-copy]");
-      if (rb) runPlaybook(PLAYBOOKS.find((p) => p.id === rb.dataset.run));
-      else if (cb) { const pb = PLAYBOOKS.find((p) => p.id === cb.dataset.copy); navigator.clipboard?.writeText(playbookCmd(pb)); cb.textContent = "copied"; setTimeout(() => (cb.textContent = "copy"), 1200); }
-    };
+    const list = await playbookList();
+    host.insertAdjacentHTML("beforeend", list.map((pb) =>
+      `<div class="card" data-pb="${esc(pb.id)}"><h3 style="margin:0 0 4px">${esc(pb.name)}</h3><p class="muted" style="margin:0 0 8px">${esc(pb.desc)}</p>` +
+      `<pre class="out">${esc(pb.preview)}</pre>` +
+      `<div class="btns"><button class="btn sm" data-run="${esc(pb.id)}">Run against target</button><span class="run-status pb-stat"></span></div><pre class="out pb-live" hidden></pre></div>`).join(""));
+    const start = (id) => { const card = host.querySelector(`[data-pb="${CSS.escape(id)}"]`); if (card) runPlaybook(id, $(".pb-live", card), $(".pb-stat", card)); };
+    host.onclick = (e) => { const rb = e.target.closest("[data-run]"); if (rb) start(rb.dataset.run); };
+    if (opts && opts.run) start(opts.run);
   },
-
   scanner(el) {
     el.innerHTML = `
       <h1>Port scanner</h1><p class="sub">Native TCP scanner &mdash; no external tools needed. Scans the target and grabs banners live.</p>
@@ -2378,6 +2386,7 @@ ${ollamaLine}`;
           <button class="btn ghost sm" id="scsv">Export CSV</button>
           <button class="btn ghost sm" id="sjson">Export JSON</button>
         </div>
+        <pre class="out" id="snmapout" hidden style="max-height:360px;overflow:auto"></pre>
       </div>`;
     const $$ = (id) => $("#" + id, el);
     const TK = (typeof window !== "undefined" && window.DarknodeToolkit) || {};
@@ -2447,7 +2456,20 @@ ${ollamaLine}`;
     $$("sgo").onclick = run;
     $$("shost").onkeydown = (e) => { if (e.key === "Enter" && !running) run(); };
     $$("sstop").onclick = () => { cancelAll = true; if (curId) S.scanCancel(curId); };
-    $$("snmap").onclick = () => { const h = ($$("shost").value.trim().split(/[\s,;]+/)[0] || "").replace(/\/\d+$/, ""); const bare = [...new Set(rows.map((r) => r.port))]; if (h && bare.length) go("runner", { cmd: `nmap -sV -sC -p ${bare.join(",")} ${h}` }); };
+    // Deep scan: nmap with service versions + default scripts on the open ports, run by main
+    // (nmap:scan) after the same ownership gate as the scan itself; one host at a time.
+    $$("snmap").onclick = async () => {
+      const hosts = [...new Set(rows.map((r) => r.host))], out = $$("snmapout");
+      if (!hosts.length) return;
+      out.hidden = false; out.textContent = "";
+      for (const h of hosts) {
+        const ports = [...new Set(rows.filter((r) => r.host === h).map((r) => r.port))].join(",");
+        out.textContent += "$ nmap -sT -Pn -sV -sC -p " + ports + " " + h + "\n";
+        let r; try { r = await S.nmapScan({ target: h, ports, scripts: true }); } catch (e) { r = { ok: false, error: String((e && e.message) || e) }; }
+        out.textContent += (r && r.ok ? r.output : "Not run: " + ((r && r.error) || "unknown error")) + "\n";
+        out.scrollTop = out.scrollHeight;
+      }
+    };
     $$("scopy").onclick = (e) => { navigator.clipboard?.writeText(openPorts.join(",")); e.target.textContent = "copied"; setTimeout(() => (e.target.textContent = "Copy open ports"), 1200); };
     $$("scsv").onclick = () => exportAs("csv");
     $$("sjson").onclick = () => exportAs("json");
@@ -3248,9 +3270,11 @@ ${ollamaLine}`;
           return { ok: true, created: name, started, log: clip(out, 2000) };
         } },
       // --- checks / research (a host other than this machine or a verified domain needs approval) ---
-      nmap_scan: { danger: true, desc: "Run an nmap scan and return the output. Default is a TCP service/version scan; you have sudo, so you may pass SYN/OS flags like '-sS -O -A'.",
-        params: { type: "object", properties: { target: { type: "string" }, ports: { type: "string", description: "e.g. '1-1000' or '22,80,443'; optional" }, flags: { type: "string", description: "nmap flags; default '-sT -sV -Pn'" } }, required: ["target"] },
-        run: async (a) => { const flags = (a.flags || "-sT -sV -Pn").trim(); const ports = a.ports ? " -p " + shq(a.ports) : ""; const r = await S.agentExec("nmap " + flags + ports + " " + shq(a.target), cwd.dir, 300000, lsGet("s_auto_pass", "")); return r.ok ? { output: clip((r.output || r.error || "").trim(), 8000) } : { error: r.error }; } },
+      // Gated in main exactly like the port scanner: runs only against this machine, its own VMs and
+      // containers, or a verified domain. A refusal is final (no approval click can widen it).
+      nmap_scan: { danger: false, gated: true, desc: "Run an nmap TCP service/version scan of this machine, one of its own VMs or containers, or a verified domain, and return the output. Other targets are refused.",
+        params: { type: "object", properties: { target: { type: "string", description: "one host name, IP address, or a range on this machine" }, ports: { type: "string", description: "e.g. '1-1000' or '22,80,443'; optional" }, scripts: { type: "boolean", description: "also run nmap's default scripts" } }, required: ["target"] },
+        run: async (a) => { const r = await S.nmapScan({ target: String(a.target || "").trim(), ports: a.ports, scripts: !!a.scripts }); return r && r.ok ? { output: clip((r.output || "").trim(), 8000) } : { error: (r && r.error) || "nmap failed", refused: !!(r && r.blocked), steps: r && r.steps }; } },
       screenshot_vm: { danger: false, desc: "Capture a PNG screenshot of a running VM's screen (saved to /tmp on the host). Useful to inspect a GUI target's state.",
         params: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
         run: async (a) => { const out = "/tmp/darknode_" + String(a.name || "vm").replace(/[^A-Za-z0-9_.-]/g, "_") + ".png"; const r = await S.agentExec("VBoxManage controlvm " + shq(a.name) + " screenshotpng " + shq(out), cwd.dir, 30000); return r.ok && r.code === 0 ? { ok: true, saved: out, note: "PNG saved on the host; open it to view." } : { error: (r.output || r.error || "screenshot failed").trim() }; } },
@@ -3496,7 +3520,7 @@ ${ollamaLine}`;
       const e = ((result && result.error) ? String(result.error) : "") + " " + ((result && result.output) ? String(result.output).slice(0, 600) : "");
       if (!e.trim()) return "";
       if (/command not found|not found|no such file|not installed|unable to locate package/i.test(e)) return "That tool isn't installed. Install it via run_command (apt-get/pip/npm) or use an already-available alternative.";
-      if (/permission denied|must be root|requires root|operation not permitted|requires? privileg|scan type which requires root/i.test(e)) return "No root/sudo is available. Use an unprivileged alternative (e.g. 'nmap -sT -sV -Pn' instead of -sS/-O).";
+      if (/permission denied|must be root|requires root|operation not permitted|requires? privileg|scan type which requires root/i.test(e)) return "No root/sudo is available. Use an unprivileged alternative or read the file another way.";
       if (/timed out|timeout|killed|sigkill/i.test(e)) return "It timed out. Narrow the scope (fewer ports/targets) or break it into smaller steps.";
       if (/connection refused|no route to host|could not connect|connection reset|network is unreachable/i.test(e)) return "Connection failed. Confirm the host/port is reachable and the service is open before retrying.";
       return "";
@@ -3597,7 +3621,7 @@ ${ollamaLine}`;
         const tool = TOOLS[name];
         const host = addCall(name, args);
         // Every permission mode: a host that is not this machine and not a verified domain needs approval.
-        const foreign = await foreignHosts(name, args);
+        const foreign = tool.gated ? [] : await foreignHosts(name, args); // a gated tool is decided by main, not by a click
         if ((tool.danger && perm() === "ask") || foreign.length) {
           if (foreign.length) { const w = document.createElement("div"); w.className = "ag-step"; w.innerHTML = `<pre class="out ag-err">${esc(foreign.join(", "))}: not this machine or a verified domain. Approval required (verify domains in Settings).</pre>`; feed.appendChild(w); scroll(); }
           const okay = await askApproval(name, args);
@@ -4040,7 +4064,7 @@ function palFuzzy(hay, needle) {
 function openPalette() {
   if ($("#pal")) return;
   const secs = [["home", "Darknode AI (chat)"], ["dash", "Dashboard"], ["audit", "Workstation Audit (CIS Level 1 checks for this machine)"], ["flagship", "Web tools (CITADEL, PHANTOM, full darknode.ai catalog)"], ["runner", "Terminal"], ["recon", "Recon (DNS/WHOIS/headers)"], ["scanner", "Port scanner"], ["fuzzer", "Content fuzzer"], ["playbooks", "Playbooks"], ["exploits", "Exploit databases"], ["lab", "Practice targets (DVWA, Juice Shop...)"], ["vms", "Virtual machines (QEMU/KVM runner)"], ["cloud", "Cloud (AWS / GCP / Azure / K8s)"], ["wordlists", "Wordlists"], ["arsenal", "Arsenal (external tools)"], ["training", "Training (labs, CTF, bug bounty)"], ["http", "HTTP request"], ["cve", "CVE search"], ["encode", "Encode / decode / hash"], ["forensics", "File forensics (hash / entropy / strings / type)"], ["refs", "Reference (regex, status, ports)"], ["loot", "Loot"], ["notes", "Notes"], ["agent", "Agent (autonomous AI)"], ["api", "API (server & endpoints)"], ["settings", "Settings"]];
-  const items = [...secs.map(([s, n]) => ({ t: "sec", id: s, name: n, desc: "Go to " + n })), ...PLAYBOOKS.map((pb) => ({ t: "pb", id: pb.id, name: "Playbook: " + pb.name, desc: pb.desc }))];
+  const items = [...secs.map(([s, n]) => ({ t: "sec", id: s, name: n, desc: "Go to " + n })), ...(_pbList || []).map((pb) => ({ t: "pb", id: pb.id, name: "Playbook: " + pb.name, desc: pb.desc }))];
   const ov = document.createElement("div"); ov.id = "pal"; ov.className = "pal";
   ov.innerHTML = `<div class="pal-box"><input class="pal-in" id="pal-in" placeholder="Jump to a section or run a playbook..." spellcheck="false"><div class="pal-list" id="pal-list"></div></div>`;
   document.body.appendChild(ov);
@@ -4054,7 +4078,7 @@ function openPalette() {
     list.innerHTML = f.map((x, i) => `<div class="pal-item${i === sel ? " sel" : ""}" data-i="${i}"><span class="pal-badge ${x.t}">${BADGE[x.t] || ""}</span><span class="pal-name">${esc(x.name)}</span><span class="pal-desc">${esc(x.desc)}</span></div>`).join("") || `<div class="pal-empty">No results</div>`;
     const a = list.querySelector(".sel"); if (a) a.scrollIntoView({ block: "nearest" });
   }
-  function runItem(i) { const x = f[i]; if (!x) return; close(); if (x.t === "sec") go(x.id); else if (x.t === "pb") runPlaybook(PLAYBOOKS.find((y) => y.id === x.id)); }
+  function runItem(i) { const x = f[i]; if (!x) return; close(); if (x.t === "sec") go(x.id); else if (x.t === "pb") go("playbooks", { run: x.id }); }
   inp.oninput = () => { sel = 0; render(inp.value); };
   inp.onkeydown = (e) => {
     if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(sel + 1, f.length - 1); render(inp.value); }

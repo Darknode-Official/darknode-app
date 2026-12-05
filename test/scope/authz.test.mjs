@@ -17,7 +17,7 @@ function own(verified = {}) {
   const store = O.memoryStore({ tokens: {}, verified });
   return O.createOwnership({
     store, interfaces: IFS, now: () => Date.now(), random: () => "tok",
-    resolveTxt: async () => { throw new Error("ENODATA"); }, resolveAddrs: async () => [], fetchText: async () => ({ status: 404, body: "" }),
+    resolveTxt: async () => { throw new Error("ENODATA"); }, fetchText: async () => ({ status: 404, body: "" }),
   });
 }
 const fresh = () => ({ method: "dns", at: Date.now() });

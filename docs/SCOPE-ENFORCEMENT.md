@@ -4,9 +4,17 @@ Since 2026-12-04 the desktop app is defensive-only. An active probe, meaning
 anything that sends many requests to a target, runs only against:
 
 - this machine (loopback, its own interface addresses),
-- its own VMs and containers (vboxnet, docker, virbr and similar host-only nets),
-- a domain the user has **proven** they own, or a public IP that a verified
-  domain resolves to.
+- its own VMs and containers: the network of a virtual interface (vboxnet,
+  docker, virbr and similar), counted only when that network is a private range
+  (10/8, 172.16/12, 192.168/16, 100.64/10). A virtual interface that carries a
+  public address unlocks only that one address, never its network. IPv6 virtual
+  networks (fc00::/7, fe80::/10) are not counted; only the interface's own
+  address is,
+- a host name under a domain the user has **proven** they own.
+
+Any other IP address is refused, including one that a verified domain resolves
+to: a domain pointing at an IP does not prove you own the IP. Scan the verified
+name instead.
 
 This replaces the earlier self-attested authorization records (DA-009), where the
 user typed an "attesting party" and a time window. A box the user fills in is not
@@ -15,7 +23,7 @@ proof, so those records, their IPC (`scope:authorize` / `scope:list` /
 
 ## Proof
 
-`lib/ownership.js` (shared with the website's copy) issues a per-domain token and
+`lib/ownership.js` issues a per-domain token and
 accepts either:
 
 1. **DNS TXT** at `_darknode-verify.<domain>` (or on the domain itself) with the
@@ -34,7 +42,8 @@ by `verify()`.
 |---|---|---|---|
 | `scan:ports` | `scan` | active | ownership check |
 | `fuzz:dirs` | `fuzz` | active | ownership check |
-| recon playbooks (renderer) | n/a | active | ownership check before the terminal opens |
+| `playbook:run` | `scan` | active | ownership check before anything spawns |
+| `nmap:scan` | `scan` | active | ownership check before nmap runs |
 | `tls:cert` | `tls` | passive | open (one certificate read) |
 | `http:request` | `http` | passive | open (one request) |
 | `subdomains:find` | `subdomains` | passive | open (Certificate Transparency lookup, never touches the target) |
@@ -46,6 +55,21 @@ immediately before the action, and logs every decision to the hash-chained audit
 trail (`<userData>/.nexus/audit.jsonl`). A refusal returns
 `{ ok:false, blocked:true, error, howTo, steps }` so the UI can show the reason and
 the record to publish.
+
+## Playbooks and nmap
+
+Recon playbooks and nmap run in the main process only. The renderer asks
+`playbook:run` for playbook `<id>` against a target; it holds no playbook commands
+and cannot run one without that handler. `lib/scope/playbooks.js` accepts the
+target only when it equals its own normalized host (no spaces, options, scheme,
+port, path or shell characters), calls `enforce("scan")`, and only then builds the
+command with every argument shell-quoted.
+
+`nmap:scan` serves the Assistant's `nmap_scan` tool and the scanner's deep-scan
+button. It validates the target and ports the same way, calls `enforce("scan")`,
+then runs nmap with `execFile` (no shell) and fixed options: TCP connect scan,
+service versions and, if asked, default scripts. No SYN scan, OS detection or
+other raw-packet options. A refusal is final: the Assistant cannot click past it.
 
 ## IPC and UI
 
@@ -77,11 +101,15 @@ main-process gate still refuses a port scan or fuzz of such a host.
 ## Tests
 
 - `test/ownership/ownership.test.mjs`: the module (DNS, file, expiry, ranges,
-  octal and IPv6 range tricks, store permissions).
+  octal and IPv6 range tricks, IP addresses refused even behind a verified domain,
+  public virtual networks not unlocked, store permissions).
+- `test/scope/playbooks.test.mjs`: playbook target validation, quoting, the gate
+  running before any command exists, and the nmap argument builder.
 - `test/scope/authz.test.mjs`, `test/scope/enforce.test.mjs`: refused remote target
   with steps, allowed localhost and vboxnet targets, allowed verified domain from an
   injected store, passive kinds open, fail-closed, audit tamper detection, and that
   the self-attestation exports are gone.
 - `test/scope/hosts.test.mjs`: host extraction for the agent guard.
 - `test/scope/wiring.test.mjs`: main/preload/renderer wiring (ownership IPC present,
-  old scope IPC and `tool:install` gone, every gated handler awaits the gate).
+  old scope IPC and `tool:install` gone, every gated handler awaits the gate,
+  playbooks and nmap gated in main before they spawn).

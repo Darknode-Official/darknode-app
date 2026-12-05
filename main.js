@@ -25,6 +25,7 @@ const cveLib = require("./lib/cve");
 const { safeFetch } = require("./lib/net/guard");
 const { ScopeEnforcer } = require("./lib/scope/enforce");
 const { createOwnership, instructions: ownershipSteps } = require("./lib/ownership");
+const { listPlaybooks, preparePlaybook, nmapArgs } = require("./lib/scope/playbooks");
 const redactor = require("./lib/secret/redact");
 const { createVault, electronBackend } = require("./lib/secret/vault");
 const webshell = require("./lib/webshell/origin");
@@ -1150,6 +1151,52 @@ ipcMain.handle("scan:ports", async (_e, { id, host, ports, timeout, concurrency 
 // Electron binding that forwards hits/progress to the renderer.
 const fuzzes = new Map();
 ipcMain.handle("fuzz:cancel", (_e, id) => { const s = fuzzes.get(id); if (s) s.cancelled = true; return true; });
+// Recon playbooks run here and only here: the renderer names a playbook and a target, main
+// validates the target as a bare host, gates it like a port scan, then builds the quoted
+// command (lib/scope/playbooks.js) and streams its output on run:data / run:end.
+ipcMain.handle("playbook:list", () => listPlaybooks());
+ipcMain.handle("playbook:run", async (_e, opts) => {
+  const { id, runId, target, save } = opts || {};
+  const rid = String(runId || "");
+  if (!/^[\w-]{1,64}$/.test(rid) || procs.has(rid)) return { ok: false, error: "Bad run id." };
+  const built = await preparePlaybook(id, target, (kind, host) => scope().enforce(kind, host));
+  if (built.refused) return refusal(built.refused);
+  if (!built.ok) return { ok: false, error: built.error };
+  if (isWin) return { ok: false, error: "Playbooks need a Unix shell (Linux or macOS)." };
+  let log = null;
+  if (save) {
+    try {
+      const dir = path.join(os.homedir(), "darknode-results"); fs.mkdirSync(dir, { recursive: true });
+      const d = new Date(), p2 = (n) => String(n).padStart(2, "0");
+      log = path.join(dir, "recon-" + built.id + "-" + d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()) + "-" + p2(d.getHours()) + p2(d.getMinutes()) + p2(d.getSeconds()) + ".log");
+    } catch (_) { log = null; }
+  }
+  const p = spawn("/bin/sh", ["-c", built.cmd], { cwd: os.homedir() });
+  procs.set(rid, p);
+  const send = (chunk) => { toUi("run:data", { id: rid, chunk }); if (log) { try { fs.appendFileSync(log, chunk); } catch (_) {} } };
+  p.stdout.setEncoding("utf8"); p.stderr.setEncoding("utf8");
+  p.stdout.on("data", send); p.stderr.on("data", send);
+  p.on("close", (code) => { procs.delete(rid); toUi("run:end", { id: rid, code }); });
+  p.on("error", (err) => { send("[error] " + err.message + "\n"); procs.delete(rid); toUi("run:end", { id: rid, code: -1 }); });
+  return { ok: true, host: built.host, log };
+});
+
+// nmap for the Assistant's nmap_scan tool and the scanner's deep scan: fixed safe flags,
+// gated like the port scanner (ownership, not a click), run without a shell.
+ipcMain.handle("nmap:scan", async (_e, opts) => {
+  const built = nmapArgs(opts);
+  if (built.error) return { ok: false, error: built.error };
+  const g = await scope().enforce("scan", built.host);
+  if (!g.allowed) return refusal(g);
+  return new Promise((resolve) => {
+    execFile("nmap", built.args, { timeout: 300000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+      const output = String(stdout || "") + (stderr ? "\n" + String(stderr) : "");
+      if (err && !stdout) resolve({ ok: false, error: err.code === "ENOENT" ? "nmap is not installed." : String(err.message || err), output });
+      else resolve({ ok: true, host: built.host, args: built.args, output });
+    });
+  });
+});
+
 ipcMain.handle("fuzz:dirs", async (_e, { id, base, words, concurrency, timeout }) => {
   const g = await scope().enforce("fuzz", base);
   if (!g.allowed) { const r = refusal(g); toUi("fuzz:done", { id, hits: 0, cancelled: true, error: r.error, steps: r.steps }); return r; }
