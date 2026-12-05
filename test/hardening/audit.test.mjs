@@ -342,6 +342,55 @@ group("audit: exporters", () => {
   });
 });
 
+group("audit: Linux kernel, files, accounts, lockout", () => {
+  const k = (aslr, sourceRoute, redirects, synCookies) => parsers.kernelLinux({ aslr: ok(aslr + "\n"), sourceRoute: ok(sourceRoute + "\n"), redirects: ok(redirects + "\n"), synCookies: ok(synCookies + "\n") }).status;
+  test("kernel: safe values pass, weak ones warn or fail", () => {
+    assert.equal(k(2, 0, 0, 1), "pass");
+    assert.equal(k(2, 0, 1, 1), "warn");
+    assert.equal(k(2, 0, 0, 0), "warn");
+    assert.equal(k(1, 0, 0, 1), "warn");
+    assert.equal(k(0, 0, 0, 1), "fail");
+    assert.equal(k(2, 1, 0, 1), "fail");
+  });
+  test("kernel: an unreadable value is na, never a pass", () => {
+    assert.equal(parsers.kernelLinux({ aslr: ok("2"), sourceRoute: ok("0"), redirects: missing(), synCookies: ok("1") }).status, "na");
+    assert.equal(parsers.kernelLinux({ aslr: ok("", "No such file", 1) }).status, "na");
+  });
+
+  const ls = (o = {}) => ok(["-rw-r--r-- 1 0  0 3550 Sep  6 13:57 /etc/passwd", "-rw-r----- 1 0 42 1775 Sep  7 17:48 /etc/shadow", "-r--r----- 1 0  0 1800 Jan 29  2024 /etc/sudoers"]
+    .map((l) => { const f = l.split(" ").pop(); return o[f] ? l.replace(...o[f]) : l; }).join("\n"), "", 2);
+  test("files: normal permissions pass, also when an optional file is missing", () => assert.equal(parsers.filePermsLinux(ls()).status, "pass"));
+  test("files: an SELinux or ACL mark after the mode is accepted", () => assert.equal(parsers.filePermsLinux(ls({ "/etc/shadow": ["-rw-r-----", "----------."] })).status, "pass"));
+  test("files: readable shadow, writable passwd and a wrong owner fail", () => {
+    for (const o of [{ "/etc/shadow": ["-rw-r-----", "-rw-r--r--"] }, { "/etc/passwd": ["-rw-r--r--", "-rw-rw-r--"] }, { "/etc/passwd": ["-rw-r--r--", "-rw-r--rw-"] }, { "/etc/sudoers": ["1 0 ", "1 1000 "] }])
+      assert.equal(parsers.filePermsLinux(ls(o)).status, "fail");
+  });
+  test("files: no listing is na", () => {
+    assert.equal(parsers.filePermsLinux(missing()).status, "na");
+    assert.equal(parsers.filePermsLinux(ok("", "denied", 2)).status, "na");
+  });
+
+  const pw = (...extra) => parsers.accountsLinux(ok(["root:x:0:0:root:/root:/bin/bash", "daemon:*:1:1::/:/usr/sbin/nologin", "+::::::", ...extra].join("\n")));
+  test("accounts: a normal file passes", () => assert.equal(pw("ann:x:1000:1000::/home/ann:/bin/bash").status, "pass"));
+  test("accounts: a second root, an empty password and an exposed hash fail", () => {
+    assert.equal(pw("toor:x:0:0::/root:/bin/sh").status, "fail");
+    assert.equal(pw("ann::1000:1000::/home/ann:/bin/bash").status, "fail");
+    const v = pw("ann:$6$salt$abcdef:1000:1000::/home/ann:/bin/bash");
+    assert.equal(v.status, "fail");
+    assert.ok(!v.evidence.includes("abcdef")); // the hash never reaches a report
+  });
+  test("accounts: a shared user ID warns; no file is na", () => {
+    assert.equal(pw("ann:x:1000:1000::/h:/bin/sh", "bob:x:1000:1000::/h:/bin/sh").status, "warn");
+    assert.equal(parsers.accountsLinux(missing()).status, "na");
+  });
+
+  test("lockout: an active rule passes; a comment or nothing warns; no file is na", () => {
+    assert.equal(parsers.lockoutLinux(ok("auth required pam_faillock.so preauth"), ok("", "", 1)).status, "pass");
+    assert.equal(parsers.lockoutLinux(ok("# auth required pam_faillock.so\nauth required pam_unix.so"), missing()).status, "warn");
+    assert.equal(parsers.lockoutLinux(ok("", "No such file", 1), missing()).status, "na");
+  });
+});
+
 group("audit: runner wiring", () => {
   test("linux run produces a result per check, honest na for missing bins", async () => {
     const exec = async (bin) => {
