@@ -26,13 +26,24 @@ group("scope.wiring: proof of ownership in the app", () => {
       assert.ok(preload.includes('ipcRenderer.invoke("' + ch + '"'), "preload " + ch);
     }
     assert.ok(/createOwnership\(\{ file: path\.join\(govCwd\(\), "ownership\.json"\) \}\)/.test(main), "store is <userData>/ownership.json");
-    assert.ok(main.includes("new ScopeEnforcer(govCwd(), { ownership: ownership() })"), "enforcer uses the ownership checker");
+    assert.ok(main.includes("new ScopeEnforcer(govCwd(), { ownership: ownership(), scanLog: scanLog() })"), "enforcer uses the ownership checker and the scan log");
   });
 
   test("every gated handler awaits the gate", () => {
     for (const kind of ["scan", "fuzz", "http", "tls", "subdomains"]) assert.ok(main.includes('await scope().enforce("' + kind + '"'), kind);
-    const rest = main.replace(/await scope\(\)\.enforce\(/g, "").replace("(kind, host) => scope().enforce(kind, host)", "");
+    const rest = main.replace(/await scope\(\)\.enforce\(/g, "").replace("(kind, host, meta) => scope().enforce(kind, host,", "");
     assert.notOk(/scope\(\)\.enforce\(/.test(rest), "no un-awaited enforce call");
+  });
+
+  test("the scan log is written from the gate and readable (read-only) in Settings", () => {
+    assert.ok(/createScanLog\(\{ file: path\.join\(govCwd\(\), "scan-log\.jsonl"\) \}\)/.test(main), "log is <userData>/scan-log.jsonl");
+    for (const [ch, label] of [["scan:ports", '"scan"'], ["fuzz:dirs", '"fuzz"'], ["nmap:scan", '"nmap"']]) {
+      const h = main.indexOf('ipcMain.handle("' + ch + '"'), body = main.slice(h, main.indexOf("ipcMain.handle(", h + 10));
+      assert.ok(body.includes("label: " + label) && body.includes("source:"), ch + " labels its scan-log line");
+    }
+    assert.ok(main.includes('ipcMain.handle("scanlog:recent"') && preload.includes('ipcRenderer.invoke("scanlog:recent"'), "read-only IPC");
+    assert.notOk(/scanlog:(append|write|clear|remove)/.test(main + preload), "no renderer path writes or clears the log");
+    assert.ok(app.includes("S.scanLogRecent(") && app.includes('source: "assistant:nmap_scan"'), "Settings shows it; the Assistant's nmap is labelled");
   });
 
   test("playbooks run only through the main-process handler, gated before spawn", () => {
@@ -52,7 +63,7 @@ group("scope.wiring: proof of ownership in the app", () => {
     const h = main.indexOf('ipcMain.handle("nmap:scan"');
     assert.ok(h > 0, "nmap:scan handler");
     const body = main.slice(h, main.indexOf("ipcMain.handle(", h + 10));
-    const gate = body.indexOf('await scope().enforce("scan", built.host)'), ex = body.indexOf("execFile(");
+    const gate = body.indexOf('await scope().enforce("scan", built.host,'), ex = body.indexOf("execFile(");
     assert.ok(gate > 0 && ex > gate, "enforce(scan) before execFile");
     assert.ok(body.indexOf("return refusal(g)") < ex, "a refusal returns before execFile");
     assert.ok(preload.includes('ipcRenderer.invoke("nmap:scan"'), "preload exposes nmap:scan");

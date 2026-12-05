@@ -164,6 +164,8 @@ contextBridge.exposeInMainWorld("darknode", {
   ownershipList: () => ipcRenderer.invoke("ownership:list"),
   ownershipRemove: (domain) => ipcRenderer.invoke("ownership:remove", domain),
   ownershipCheck: (target) => ipcRenderer.invoke("ownership:check", target),
+  // Scan log: every scan the app ran, allowed or refused (read-only; written in main).
+  scanLogRecent: (n) => ipcRenderer.invoke("scanlog:recent", n),
   // Recon playbooks: main validates the target, gates it like a port scan, builds and runs the
   // command; output streams on run:data / run:end under runId.
   playbookList: () => ipcRenderer.invoke("playbook:list"),

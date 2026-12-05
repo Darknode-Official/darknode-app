@@ -8,7 +8,6 @@ const path = require("path");
 const http = require("http");
 const https = require("https");
 const net = require("net");
-const tls = require("tls");
 const dns = require("dns").promises;
 const fs = require("fs");
 const { fileURLToPath } = require("url");
@@ -23,7 +22,9 @@ const { scanPorts } = require("./lib/recon/portscan");
 const { fuzzDirs } = require("./lib/recon/fuzz");
 const cveLib = require("./lib/cve");
 const { safeFetch } = require("./lib/net/guard");
+const { readCert } = require("./lib/net/cert");
 const { ScopeEnforcer } = require("./lib/scope/enforce");
+const { createScanLog } = require("./lib/scope/scanlog");
 const { createOwnership, instructions: ownershipSteps } = require("./lib/ownership");
 const { listPlaybooks, preparePlaybook, nmapArgs } = require("./lib/scope/playbooks");
 const redactor = require("./lib/secret/redact");
@@ -835,7 +836,12 @@ const govCwd = () => { try { return app.getPath("userData"); } catch (_) { retur
 let _ownership = null;
 const ownership = () => _ownership || (_ownership = createOwnership({ file: path.join(govCwd(), "ownership.json") }));
 let _scope = null;
-const scope = () => _scope || (_scope = new ScopeEnforcer(govCwd(), { ownership: ownership() }));
+// Scan log (lib/scope/scanlog.js): every scan the app runs, allowed or refused, one JSON
+// line in <userData>/scan-log.jsonl (mode 600, capped). Written from enforce(); a failure
+// to write never blocks or changes a decision.
+let _scanLog = null;
+const scanLog = () => _scanLog || (_scanLog = createScanLog({ file: path.join(govCwd(), "scan-log.jsonl") }));
+const scope = () => _scope || (_scope = new ScopeEnforcer(govCwd(), { ownership: ownership(), scanLog: scanLog() }));
 // A refusal as the renderer shows it: the reason plus the steps to prove ownership.
 const refusal = (g) => ({ ok: false, blocked: true, error: g.reason, howTo: g.howTo, steps: ownershipSteps(g.howTo) });
 const ownArg = (v) => String(v == null ? "" : v).trim().slice(0, 300);
@@ -863,6 +869,11 @@ ipcMain.handle("ownership:remove", (_e, domain) => { try { return ownership().re
 ipcMain.handle("ownership:check", async (_e, target) => {
   try { const r = await ownership().check(ownArg(target)); return r.allow ? r : Object.assign({}, r, { steps: ownershipSteps(r.howTo) }); }
   catch (e) { return { allow: false, reason: String((e && e.message) || e) }; }
+});
+// Read-only view of the scan log for Settings: the newest entries and the file's path.
+ipcMain.handle("scanlog:recent", async (_e, n) => {
+  try { return { ok: true, file: scanLog().file, entries: await scanLog().recent(Math.min(Number(n) || 30, 200)) }; }
+  catch (e) { return { ok: false, error: String((e && e.message) || e), entries: [] }; }
 });
 ipcMain.handle("gov:identity", () => { try { return resolveOperator({ cwd: govCwd() }); } catch (_) { return { operator: "unknown", team: "", source: "os" }; } });
 ipcMain.handle("gov:usage:append", (_e, rec) => { try { return appendUsage(govCwd(), redactor.redact(rec || {})); } catch (_) { return false; } });
@@ -1131,8 +1142,8 @@ ipcMain.handle("results:reveal", () => shell.openPath(RESULTS_DIR));
 // ---- Built-in TCP port scanner (native, no external tools). Streams hits live. ----
 const scans = new Map();
 ipcMain.handle("scan:cancel", (_e, id) => { const s = scans.get(id); if (s) s.cancelled = true; return true; });
-ipcMain.handle("scan:ports", async (_e, { id, host, ports, timeout, concurrency }) => {
-  const g = await scope().enforce("scan", host);
+ipcMain.handle("scan:ports", async (_e, { id, host, ports, timeout, concurrency, source }) => {
+  const g = await scope().enforce("scan", host, { label: "scan", source: source || "scanner", ports });
   if (!g.allowed) { const r = refusal(g); toUi("scan:done", { id, open: 0, cancelled: true, error: r.error, steps: r.steps }); return r; }
   const state = { cancelled: false };
   scans.set(id, state);
@@ -1156,10 +1167,10 @@ ipcMain.handle("fuzz:cancel", (_e, id) => { const s = fuzzes.get(id); if (s) s.c
 // command (lib/scope/playbooks.js) and streams its output on run:data / run:end.
 ipcMain.handle("playbook:list", () => listPlaybooks());
 ipcMain.handle("playbook:run", async (_e, opts) => {
-  const { id, runId, target, save } = opts || {};
+  const { id, runId, target, save, source } = opts || {};
   const rid = String(runId || "");
   if (!/^[\w-]{1,64}$/.test(rid) || procs.has(rid)) return { ok: false, error: "Bad run id." };
-  const built = await preparePlaybook(id, target, (kind, host) => scope().enforce(kind, host));
+  const built = await preparePlaybook(id, target, (kind, host, meta) => scope().enforce(kind, host, Object.assign({}, meta, { source: source || "playbooks" })));
   if (built.refused) return refusal(built.refused);
   if (!built.ok) return { ok: false, error: built.error };
   if (isWin) return { ok: false, error: "Playbooks need a Unix shell (Linux or macOS)." };
@@ -1186,7 +1197,8 @@ ipcMain.handle("playbook:run", async (_e, opts) => {
 ipcMain.handle("nmap:scan", async (_e, opts) => {
   const built = nmapArgs(opts);
   if (built.error) return { ok: false, error: built.error };
-  const g = await scope().enforce("scan", built.host);
+  const pi = built.args.indexOf("-p");
+  const g = await scope().enforce("scan", built.host, { label: "nmap", source: (opts && opts.source) || "scanner", ports: pi >= 0 ? built.args[pi + 1] : "" });
   if (!g.allowed) return refusal(g);
   return new Promise((resolve) => {
     execFile("nmap", built.args, { timeout: 300000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
@@ -1197,8 +1209,8 @@ ipcMain.handle("nmap:scan", async (_e, opts) => {
   });
 });
 
-ipcMain.handle("fuzz:dirs", async (_e, { id, base, words, concurrency, timeout }) => {
-  const g = await scope().enforce("fuzz", base);
+ipcMain.handle("fuzz:dirs", async (_e, { id, base, words, concurrency, timeout, source }) => {
+  const g = await scope().enforce("fuzz", base, { label: "fuzz", source: source || "fuzzer" });
   if (!g.allowed) { const r = refusal(g); toUi("fuzz:done", { id, hits: 0, cancelled: true, error: r.error, steps: r.steps }); return r; }
   const state = { cancelled: false }; fuzzes.set(id, state);
   const r = await fuzzDirs(base, words, {
@@ -1278,22 +1290,8 @@ ipcMain.handle("tls:cert", async (_e, { host, port }) => {
   host = (host || "").trim().replace(/^https?:\/\//, "").split("/")[0];
   port = port || 443;
   { const g = await scope().enforce("tls", host); if (!g.allowed) return refusal(g); }
-  return new Promise((res) => {
-    let done = false; const finish = (v) => { if (done) return; done = true; res(v); };
-    const s = tls.connect({ host, port, servername: host, rejectUnauthorized: false, timeout: 9000 }, () => {
-      const c = s.getPeerCertificate(false);
-      const flat = (o) => Object.entries(o || {}).map(([k, v]) => k + "=" + v).join(", ");
-      finish({ ok: true, cert: {
-        subject: flat(c.subject), issuer: flat(c.issuer), valid_from: c.valid_from, valid_to: c.valid_to,
-        san: (c.subjectaltname || "").replace(/DNS:/g, ""), fingerprint256: c.fingerprint256, serial: c.serialNumber,
-        bits: c.bits || "", protocol: s.getProtocol(), cipher: (s.getCipher() || {}).name,
-        daysLeft: c.valid_to ? Math.round((new Date(c.valid_to) - Date.now()) / 86400000) : null,
-      } });
-      s.end();
-    });
-    s.on("error", (e) => finish({ ok: false, error: e.message }));
-    s.on("timeout", () => { try { s.destroy(); } catch (_) {} finish({ ok: false, error: "connection timed out" }); });
-  });
+  // One TLS connection per call (lib/net/cert.js): ordinary web traffic, not gated.
+  return readCert(host, port);
 });
 
 // ---- GitHub integration: clone / status / commit & push ----

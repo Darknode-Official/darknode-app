@@ -3168,7 +3168,7 @@ ${ollamaLine}`;
       // containers, or a verified domain. A refusal is final (no approval click can widen it).
       nmap_scan: { danger: false, gated: true, desc: "Run an nmap TCP service/version scan of this machine, one of its own VMs or containers, or a verified domain, and return the output. Other targets are refused.",
         params: { type: "object", properties: { target: { type: "string", description: "one host name, IP address, or a range on this machine" }, ports: { type: "string", description: "e.g. '1-1000' or '22,80,443'; optional" }, scripts: { type: "boolean", description: "also run nmap's default scripts" } }, required: ["target"] },
-        run: async (a) => { const r = await S.nmapScan({ target: String(a.target || "").trim(), ports: a.ports, scripts: !!a.scripts }); return r && r.ok ? { output: clip((r.output || "").trim(), 8000) } : { error: (r && r.error) || "nmap failed", refused: !!(r && r.blocked), steps: r && r.steps }; } },
+        run: async (a) => { const r = await S.nmapScan({ target: String(a.target || "").trim(), ports: a.ports, scripts: !!a.scripts, source: "assistant:nmap_scan" }); return r && r.ok ? { output: clip((r.output || "").trim(), 8000) } : { error: (r && r.error) || "nmap failed", refused: !!(r && r.blocked), steps: r && r.steps }; } },
       screenshot_vm: { danger: false, desc: "Capture a PNG screenshot of a running VM's screen (saved to /tmp on the host). Useful to inspect a GUI target's state.",
         params: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
         run: async (a) => { const out = "/tmp/darknode_" + String(a.name || "vm").replace(/[^A-Za-z0-9_.-]/g, "_") + ".png"; const r = await S.agentExec("VBoxManage controlvm " + shq(a.name) + " screenshotpng " + shq(out), cwd.dir, 30000); return r.ok && r.code === 0 ? { ok: true, saved: out, note: "PNG saved on the host; open it to view." } : { error: (r.output || r.error || "screenshot failed").trim() }; } },
@@ -3639,6 +3639,10 @@ ${ollamaLine}`;
         <div id="own-steps"></div>
         <div class="btns" style="margin-top:8px"><button class="btn sm" id="own-verify2" hidden>Verify</button><span class="run-status" id="own-msg2"></span></div>
         <div id="own-list" style="margin-top:10px"></div>
+        <div class="own-h" style="margin-top:14px">Scan log</div>
+        <p class="muted" style="margin:4px 0 8px;font-size:.82rem">Every port scan, fuzz, playbook and nmap run this app starts, allowed or refused, is written to <span class="mono" id="scanlog-path">scan-log.jsonl</span> (newest 5,000). Programs you run yourself outside the app are not recorded.</p>
+        <div id="scanlog-list"></div>
+        <div class="btns" style="margin-top:6px"><button class="btn ghost sm" id="scanlog-refresh">Refresh</button></div>
       </div>
       <div class="card"><div class="lbl">Autonomy</div>
         <p class="muted" style="margin:0 0 10px;font-size:.82rem">A step that reaches a host other than this machine or a verified domain always asks first, in every permission mode. Optionally route planning/verification to a separate model.</p>
@@ -3739,6 +3743,18 @@ ${ollamaLine}`;
         };
         list.onclick = async (e) => { const b = e.target.closest("[data-rm]"); if (!b) return; try { await S.ownershipRemove(b.dataset.rm); } catch (_) {} draw(); };
         draw();
+        // Scan log (read-only): the newest scans the app ran, allowed or refused. All text escaped.
+        const slList = $("#scanlog-list", card), slPath = $("#scanlog-path", card);
+        const drawLog = async () => {
+          if (!S.scanLogRecent) return;
+          let r; try { r = await S.scanLogRecent(20); } catch (_) { r = null; }
+          if (r && r.file) slPath.textContent = r.file;
+          const es = (r && r.entries) || [];
+          slList.innerHTML = es.length ? es.map((x) => `<div class="set-row"><span><span class="${x.decision === "allowed" ? "ok" : "bad"}">${x.decision === "allowed" ? "Allowed" : "Refused"}</span> <span class="mono">${esc(x.kind)}</span> <span class="mono">${esc(x.target)}</span> <span class="muted">${esc(x.decision === "allowed" ? (x.scope === "verified" ? "verified " + (x.domain || "") : "this machine") : (x.reason || ""))}${x.ports ? ", ports " + esc(x.ports) : ""} (${esc(x.source || "unknown")})</span></span><span class="muted" style="white-space:nowrap">${esc(new Date(x.time).toLocaleString())}</span></div>`).join("")
+            : `<div class="muted" style="font-size:.82rem">No scans yet.</div>`;
+        };
+        $("#scanlog-refresh", card).onclick = drawLog;
+        drawLog();
       } }
     // B5: autonomy settings.
     { const pl = $("#plannerin", el); if (pl) pl.value = localStorage.getItem("s_planner_model") || ""; }
