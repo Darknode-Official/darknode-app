@@ -37,8 +37,8 @@
     "publish:release": "bash scripts/publish-release.sh"
   },
   "devDependencies": {
-    "electron": "^41.7.1",
-    "electron-builder": "^26.15.3"
+    "electron": "^45.2.0",
+    "electron-builder": "^26.18.0"
   },
   "build": {
     "appId": "ai.darknode.console",
