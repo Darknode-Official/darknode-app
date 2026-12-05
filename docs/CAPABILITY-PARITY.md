@@ -56,7 +56,7 @@ Parity legend: **>** desktop stronger · **=** equal · **<** desktop weaker · 
 | 4 | Threat intel + CVE feed + cheat sheets | `cyber.js` | yes | `intel`, `cve` sections; `cve:search` IPC → NVD; `address-intel` via `net:get` | Native | live lookups vs static/page-bound | **>** |
 | 5 | Snippet / reference libraries | `labs.js` | yes | `refs`, `wordlists` sections | Local (in-app data) | equal content, in-app | **=** |
 | 6 | (removed: search-engine attack queries) | — | removed from the web (defensive-only) | — | — | on neither side | **n/a** |
-| 8 | Vulnerable-VM directory | `vms.js` | yes (static directory) | `lab` (Docker-launch DVWA/Juice Shop) + `vms` (QEMU runner, builds Darknode OS) | Native | web is a static list; desktop launches real VMs/containers | **>** |
+| 8 | Vulnerable-VM directory | `vms.js` | yes (static directory) | `lab` (Docker-launch DVWA/Juice Shop) + `vms` (QEMU runner) | Native | web is a static list; desktop launches real VMs/containers | **>** |
 | 9 | Private-cloud docker-compose generator | `privatecloud.js` | yes (in-console) | only via `flagship` → external browser | Replicated-external | not in-console; no native generate/execute | **GAP** |
 | 10 | Findings → Markdown report generator | `report.js` | yes | `notes` exports findings Markdown; general "Report Generator" web tool only via external grid | Native (notes) + Replicated-external (general) | notes native (>); general report external (<) | **PARTIAL** |
 | 11 | Curated external tool directories | `arsenal.js` | yes | `arsenal`, `training` sections | Local | equal | **=** |
@@ -67,11 +67,11 @@ Parity legend: **>** desktop stronger · **=** equal · **<** desktop weaker · 
 | 16 | Command palette | in `auth.js` (Ctrl-K) | yes | `openPalette()` Ctrl/Cmd+K with fuzzy match over sections + playbooks | Native | equal+ | **=** / **>** |
 | 17 | Announcements | in `auth.js` | yes | partial (2 references; no announcement feed reproduced) | partial | weaker/unconfirmed | **PARTIAL** |
 | 18 | Docs hub | `docs.js` | yes | `docs` section (native) + "Docs" web tool via external grid | Native/local | present | **=** |
-| 19 | Per-OS install command reference | `downloads.js` | yes | `update` section + flagship "Darknode OS"/"Download Guide" external links | Local/external | present | **=** |
+| 19 | Per-OS install command reference | `downloads.js` | yes | `update` section + flagship "Download Guide" external link | Local/external | present | **=** |
 | 20 | Flagship platforms (PROMETHEUS, SENTINEL EYE, HYDRA, AEGIS, VANGUARD, PHANTOM, CITADEL, ORACLE, SPECTRE, CRUCIBLE, NAVARCH, Security Dashboard) | `prometheus-web.js`, `sentinel-eye.js`, `hydra-engine.js`, `aegis-web.js`, `vanguard.js`, `phantom.js`, `citadel.js`, `oracle.js`, `spectre.js`, `crucible*.js`, `navarch.js`, `security-dashboard.js` | yes | only via `flagship` → external browser to darknode.ai | Replicated-external | no native implementation; opens website off-app | **GAP** |
 | 21 | AI assistant | `webai.js` (hosted proxy or local Ollama) | yes (Ollama local + hosted) | `home`/`agent`/`ai`: streaming across Ollama (local) + Claude + OpenAI-compatible + Darknode AI proxy | Native | desktop adds Claude + OpenAI-compatible engines + autonomous agent | **>** |
 | 22 | Accounts / sign-in / sync / owner admin | `auth.js`, `admin.js`, `saved.js`, Firestore rules | yes | none reproduced (no sign-in, no sync, no entitlement gate in app) | none | absent | **GAP** (addressed by DA-003) |
-| 23 | QEMU VM runner / Darknode OS builder | — (web has none) | no | `vms` section + `vm:*` IPC | Native | desktop-only; web cannot | **>** (desktop-exclusive) |
+| 23 | QEMU VM runner | — (web has none) | no | `vms` section + `vm:*` IPC | Native | desktop-only; web cannot | **>** (desktop-exclusive) |
 | 24 | Live terminals (pty) | — (web has none) | no | `runner` section + `pty:*` IPC + xterm.js | Native | desktop-only | **>** (desktop-exclusive) |
 | 25 | Native recon (port scan, DNS, WHOIS, TLS, subdomains, fuzz) | web simulates / links out | partial | `scanner`/`recon`/`fuzzer` + `scan:ports`/`dns:lookup`/`whois:query`/`tls:cert`/`subdomains:find`/`fuzz:dirs` IPC | Native | desktop-only real execution | **>** (desktop-exclusive) |
 | 26 | MCP client | — | no | `mcp:*` IPC (connect/list/call/resources/prompts) | Native | desktop-only | **>** (desktop-exclusive) |

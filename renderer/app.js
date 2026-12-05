@@ -1,6 +1,6 @@
 // Darknode desktop renderer. Talks to the main process only via window.darknode.
 // Boot splash: a plain logo lockup and a hairline progress bar (CSS only).
-// Removed outright when launched with the no-boot flag (e.g. auto-start inside Darknode OS).
+// Removed outright when launched with the no-boot flag (e.g. the native tools window).
 try { if (window.darknode && window.darknode.noBootAnim) { const bs = document.getElementById("bootscreen"); if (bs) bs.remove(); } } catch (_) {}
 
 const S = window.darknode;
@@ -758,13 +758,18 @@ const TRAINING_APP = {
     ["HackThisSite", "https://www.hackthissite.org/", "Classic hacking challenge site"],
     ["CTF Field Guide", "https://trailofbits.github.io/ctf/", "Trail of Bits' guide to CTFs"],
   ],
-  "Bug bounty": [
-    ["HackerOne", "https://www.hackerone.com/", "The largest bug bounty platform"],
-    ["Bugcrowd", "https://www.bugcrowd.com/", "Crowdsourced security programs"],
-    ["Intigriti", "https://www.intigriti.com/", "European bug bounty platform"],
-    ["YesWeHack", "https://www.yeswehack.com/", "Global bug bounty and VDP platform"],
-    ["disclose.io", "https://disclose.io/", "Safe-harbor and VDP standards"],
-    ["HackerOne Hacktivity", "https://hackerone.com/hacktivity", "Public disclosed reports to learn from"],
+  "Blue team labs": [
+    ["Blue Team Labs Online", "https://blueteamlabs.online/", "Investigation challenges for SOC and incident response"],
+    ["LetsDefend", "https://letsdefend.io/", "SOC analyst training on a simulated alert queue"],
+    ["CyberDefenders", "https://cyberdefenders.org/", "DFIR, threat hunting and network forensics labs"],
+    ["Splunk Boss of the SOC", "https://github.com/splunk/botsv3", "Splunk's blue team CTF dataset, free to load and hunt in"],
+  ],
+  "Defensive references": [
+    ["MITRE ATT&CK", "https://attack.mitre.org/", "Adversary behaviours to map your detections to"],
+    ["MITRE D3FEND", "https://d3fend.mitre.org/", "Knowledge graph of defensive countermeasures"],
+    ["CISA Known Exploited Vulnerabilities", "https://www.cisa.gov/known-exploited-vulnerabilities-catalog", "Vulnerabilities exploited in the wild: patch these first"],
+    ["SANS Posters", "https://www.sans.org/posters/", "Free DFIR, threat hunting and hardening posters"],
+    ["SANS White Papers", "https://www.sans.org/white-papers/", "Free defensive research papers"],
   ],
 };
 const VM_TARGETS = {
@@ -1963,18 +1968,6 @@ ${ollamaLine}`;
       </div>
       <div class="card" style="max-width:1000px">
         <div class="lbl">Create a VM</div>
-        <label class="pb-f" style="margin-bottom:8px"><span>Operating system</span>
-          <select class="in" id="vmOs">
-            <option value="">Blank — install from an ISO you provide</option>
-            <optgroup label="Darknode OS — auto-built &amp; fully customized">
-              <option value="debian">Darknode OS · Debian 12 (recommended)</option>
-              <option value="ubuntu">Darknode OS · Ubuntu 24.04 LTS</option>
-              <option value="ubuntu22">Darknode OS · Ubuntu 22.04 LTS</option>
-              <option value="kali">Darknode OS · Kali (experimental)</option>
-            </optgroup>
-          </select>
-        </label>
-        <div class="muted" id="vmOsNote" style="font-size:.78rem;margin:-2px 0 8px;display:none">Darknode downloads this base, wraps it in the Darknode desktop + toolset, and self-provisions on first boot (~15–20 min the first time you start it).</div>
         <div class="pb-fields" style="grid-template-columns:2fr 1fr 1fr 1fr">
           <label class="pb-f"><span>Name</span><input class="in" id="vmName" placeholder="darknode" spellcheck="false"></label>
           <label class="pb-f"><span>Memory (MB)</span><input class="in" id="vmMem" value="4096" spellcheck="false"></label>
@@ -1983,7 +1976,6 @@ ${ollamaLine}`;
         </div>
         <div class="run-bar" style="margin-top:8px"><input class="f mono" id="vmIso" placeholder="install ISO (optional)" spellcheck="false" style="flex:1"><button class="btn ghost" id="vmIsoPick">Pick ISO</button><button class="btn" id="vmCreate">Create VM</button></div>
         <div class="run-status" id="vmCreateMsg"></div>
-        <pre id="vmBuildLog" class="mono" style="display:none;max-height:220px;overflow:auto;background:var(--bg2,#0d1117);border:1px solid var(--bd,#232);border-radius:8px;padding:10px;margin-top:8px;font-size:.74rem;white-space:pre-wrap"></pre>
       </div>
       <div class="card" style="max-width:1000px"><div class="lbl">Your machines <button class="btn ghost sm" id="vmRefresh" style="float:right">Refresh</button></div><div id="vmList"><div class="muted" style="font-size:.85rem">loading...</div></div></div>
       <h2 style="margin:22px 0 4px">Download a machine</h2>
@@ -2002,31 +1994,9 @@ ${ollamaLine}`;
     }
     $("#vmRefresh", el).onclick = loadList;
     $("#vmIsoPick", el).onclick = async () => { const f = await S.openFile([{ name: "ISO images", extensions: ["iso", "img"] }]); if (f) $("#vmIso", el).value = f; };
-    // OS dropdown: a Darknode base hides the ISO row and switches Create -> build
-    const vmOsSel = $("#vmOs", el), vmIsoRow = $("#vmIso", el).parentElement, vmIsoPick = $("#vmIsoPick", el), vmCreateBtn = $("#vmCreate", el), vmOsNote = $("#vmOsNote", el);
-    const syncOs = () => {
-      const darknode = !!vmOsSel.value;
-      vmIsoRow.style.display = darknode ? "none" : ""; vmIsoPick.style.display = darknode ? "none" : "";
-      vmOsNote.style.display = darknode ? "" : "none";
-      vmCreateBtn.textContent = darknode ? "Build Darknode OS" : "Create VM";
-    };
-    vmOsSel.onchange = syncOs; syncOs();
     $("#vmCreate", el).onclick = async () => {
-      const msg = $("#vmCreateMsg", el), log = $("#vmBuildLog", el);
+      const msg = $("#vmCreateMsg", el);
       const common = { name: $("#vmName", el).value.trim(), memMB: $("#vmMem", el).value, cpus: $("#vmCpu", el).value, diskGB: $("#vmDisk", el).value };
-      if (vmOsSel.value) {
-        // Darknode OS build: download base + seed, then register the VM
-        if (!S.vmBuildDarknode) { msg.className = "run-status bad"; msg.textContent = "This app build doesn't support OS builds yet — update the app."; return; }
-        vmCreateBtn.disabled = true; msg.className = "run-status"; msg.textContent = "Building Darknode OS · " + vmOsSel.options[vmOsSel.selectedIndex].text + " …";
-        log.style.display = ""; log.textContent = "";
-        const off = S.onVmBuildLog && S.onVmBuildLog((line) => { log.textContent += line; log.scrollTop = log.scrollHeight; });
-        const r = await S.vmBuildDarknode({ ...common, os: vmOsSel.value });
-        off && off();
-        vmCreateBtn.disabled = false;
-        if (!r.ok) { msg.className = "run-status bad"; msg.textContent = r.error; return; }
-        msg.className = "run-status ok"; msg.textContent = "Built " + r.vm.name + " — click Start to boot (first boot self-provisions).";
-        $("#vmName", el).value = ""; loadList(); return;
-      }
       msg.className = "run-status"; msg.textContent = "creating disk...";
       const r = await S.vmCreate({ ...common, iso: $("#vmIso", el).value.trim() });
       if (!r.ok) { msg.className = "run-status bad"; msg.textContent = r.error; return; }
@@ -2083,27 +2053,24 @@ ${ollamaLine}`;
     // website's Services navigation so the app has the same breadth of tools.
     const D = "https://darknode.ai/";
     const GROUPS = [
-      ["Flagship dashboards", [["phantom", "PHANTOM"], ["citadel", "CITADEL"], ["oracle", "ORACLE"], ["spectre", "SPECTRE"], ["crucible", "CRUCIBLE"], ["navarch", "NAVARCH"], ["secdash", "Security Dashboard"]]],
-      ["Security Labs", [["firewall", "Firewall Rules"], ["webshell", "Terminal"]]],
-      ["Reconnaissance", [["addressintel", "Address Intel"], ["asnexplorer", "ASN Explorer"], ["attacksurf", "Exposure Mapping"], ["dns", "DNS Toolkit"], ["dnsenum", "DNS Enumeration"], ["dnsrecon", "DNS Recon"], ["netmap", "Network Mapper"], ["reconplanner", "Recon Planner"], ["securityscanner", "Security Scanner"], ["subdomains", "Subdomain Enum"], ["tools", "Scanner Suite"], ["wayback", "Wayback Machine"]]],
-      ["OSINT", [["corstester", "CORS Tester"], ["emailintel", "Email Intel"], ["favicon", "Favicon Hasher"], ["headeranalyzer", "Header Analyzer"], ["httpinspector", "HTTP Inspector"], ["httpprobe", "HTTP Probe"], ["ipgeolocation", "IP Geolocation"], ["iptools", "IP Tools"], ["osint", "OSINT Dashboard"], ["osintemail", "OSINT Email Intel"], ["techfingerprint", "Tech Fingerprint"], ["whoisrecon", "WHOIS Recon"]]],
-      ["Forensics", [["binanalyze", "Binary Analyzer"], ["forensicstoolkit", "Forensics Toolkit"], ["ftimeline", "Forensic Timeline"], ["loganalyze", "Log Analyzer"], ["memforensics", "Memory Forensics"], ["reveng", "Reverse Engineering"], ["stego", "Steganography"], ["timelineviz", "Timeline Visualization"]]],
-      ["Malware Analysis", [["malclass", "Threat Classifier"], ["phishing", "Phishing Analyzer"], ["sandbox", "Threat Analysis Lab"]]],
-      ["Blue Team", [["adversary", "Adversary Emulation"], ["breachsim", "Breach Simulator"], ["containers", "Container Security"], ["deception", "Deception Architect"], ["huntlab", "Threat Hunt Lab"], ["identitymatrix", "Identity Matrix"], ["incidents", "Incident Tracker"], ["mobilesec", "Mobile Security"], ["purpleteam", "Purple Team Ops"], ["riskcalculator", "Risk Calculator"], ["threatmodel", "Threat Modeler"]]],
-      ["Threat Intelligence", [["breachlookup", "Breach Lookup"], ["cvesearch", "CVE Search"], ["cvetimeline", "CVE Timeline"], ["darknetradar", "Darknet Radar"], ["darkwebosint", "Deep Web Intel"], ["ipreputation", "IP Reputation"], ["threat", "Threat Feed"], ["threatdashboard", "Threat Dashboard"], ["threatfeed", "Threat Intel Feed"]]],
-      ["Vulnerability Management", [["vulndb", "Vulnerability DB"], ["vulnprio", "Vuln Prioritizer"], ["vulntriage", "Vuln Triage Engine"], ["secchecklist", "Security Checklist"], ["supplychain", "Supply Chain"]]],
-      ["Network Analysis", [["networkscanner", "Network Scanner"], ["networktools", "Network Tools"], ["networktraffic", "Network Traffic"], ["packetanalyzer", "Packet Analyzer"], ["packetinspector", "Packet Inspector"], ["sslinspector", "SSL Inspector"], ["subnetvisualizer", "Subnet Visualizer"], ["trafficanalyzer", "Traffic Analyzer"], ["websockettester", "WebSocket Tester"]]],
-      ["Security Operations", [["adversaryplaybook", "Adversary Playbook"], ["apifuzzer", "API Fuzzer"], ["apitester", "API Tester"], ["apiscan", "API Scanner"], ["incidentcost", "Incident Cost Calc"], ["incidentresponse", "Incident Response"], ["siemdash", "SIEM Dashboard"]]],
-      ["Compliance & GRC", [["compliance", "Compliance Checker"], ["cyberbriefing", "Cyber Briefing"], ["emailheader", "Email Header Analyzer"], ["fedcompliance", "Federal Compliance"], ["iocextractor", "IOC Extractor"], ["zerotrust", "Zero Trust Planner"]]],
-      ["Crypto & Encoding", [["credaudit", "Credential Auditor"], ["cryptotools", "Crypto Toolkit"], ["cspevaluator", "CSP Evaluator"], ["encoding", "Encoding Suite"], ["hashsuite", "Hash Suite"], ["jwtanalyzer", "JWT Analyzer"], ["regexlab", "Regex Lab"], ["urldissect", "URL Dissector"]]],
-      ["Darknode AI", [["ai", "AI Chat"], ["math", "Quelvra Math"], ["coder", "Nexus Agent"], ["dataviz", "Data Visualization"], ["engines", "Security Engines"], ["report", "Report Generator"]]],
-      ["Training", [["cheats", "Cheat Sheets"], ["cyberrange", "Cyber Range"], ["learn", "Learn Hub"], ["refs", "Reference Library"], ["secquiz", "Skill Assessments"], ["securityquiz", "Security Quiz"], ["snippets", "Snippet Vault"], ["targets", "Practice Targets"], ["training", "Training Labs"], ["utils", "Toolbox"]]],
-      ["Virtual Machines", [["vms", "Vulnerable VMs"]]],
-      ["Investigations", [["investigation", "Investigation Workspace"], ["secgraph", "Security Graph"], ["casemgmt", "Case Manager"]]],
-      ["Infrastructure", [["api", "API"], ["docs", "Docs"], ["education", "Education"], ["downloads", "Darknode OS"], ["dlguide", "Download Guide"], ["privatecloud", "Private Cloud"], ["setup", "Local Setup"]]],
+      ["Security Labs", [["firewall", "Firewall Rules"]]],
+      ["Reconnaissance", [["addressintel", "Address Intel"], ["asnexplorer", "ASN Explorer"], ["posture", "Posture Scorecard"], ["dns", "DNS Toolkit"], ["subdomains", "Subdomain Enum"], ["tools", "Scanner Suite"], ["wayback", "Wayback Machine"]]],
+      ["OSINT", [["corstester", "CORS Tester"], ["headeranalyzer", "Header Analyzer"], ["osint", "OSINT Dashboard"], ["techfingerprint", "Tech Fingerprint"], ["dossier", "Target Dossier"]]],
+      ["Forensics", [["binanalyze", "Binary Analyzer"], ["forensicstoolkit", "Forensics Toolkit"], ["ftimeline", "Forensic Timeline"], ["loganalyze", "Log Analyzer"], ["memforensics", "Memory Forensics"]]],
+      ["Malware Analysis", [["malclass", "Threat Classifier"], ["phishtriage", "Phishing & URL Triage"]]],
+      ["Blue Team", [["adversary", "AI Defense Planner"], ["iacscan", "IaC Scanner"], ["deception", "Deception Architect"], ["huntlab", "Threat Hunt Lab"], ["identitymatrix", "Identity Matrix"], ["incidents", "Incident Tracker"], ["mobilesec", "Mobile Security"], ["riskreg", "Risk Register"], ["threatmodel", "Threat Modeler"]]],
+      ["Threat Intelligence", [["breachlookup", "Breach Lookup"], ["cvesearch", "CVE Search"], ["cvetimeline", "CVE Timeline"], ["darknetradar", "Darknet Radar"]]],
+      ["Vulnerability Management", [["vulnimport", "Vulnerability Import"], ["supplychain", "Supply Chain"]]],
+      ["Network Analysis", [["networkscanner", "Network Scanner"], ["networktools", "Network Tools"], ["packetanalyzer", "Packet Analyzer"], ["sslinspector", "SSL Inspector"], ["websockettester", "WebSocket Tester"]]],
+      ["Security Operations", [["adversaryplaybook", "Adversary Playbook"], ["apifuzzer", "API Fuzzer"], ["apitester", "API Tester"], ["incidentcost", "Incident Cost Calc"], ["loghunt", "Log Threat Hunter"]]],
+      ["Compliance & GRC", [["compliance", "Compliance Checker"], ["cyberbriefing", "Cyber Briefing"], ["emailheader", "Email Header Analyzer"], ["fedcompliance", "Federal Compliance"], ["iocenrich", "IOC Enrichment"], ["zerotrust", "Zero Trust Planner"]]],
+      ["Crypto & Encoding", [["credaudit", "Credential Auditor"], ["cryptotools", "Crypto Toolkit"], ["cspevaluator", "CSP Evaluator"], ["encoding", "Encoding Suite"], ["hashsuite", "Hash Suite"], ["tool-w-jwt-analyzer", "JWT Security Auditor"], ["regexlab", "Regex Lab"], ["urldissect", "URL Dissector"]]],
+      ["Darknode AI", [["ai", "AI Chat"], ["coder", "Nexus Agent"], ["report", "Report Generator"]]],
+      ["Investigations", [["investigation", "Investigation Workspace"], ["secgraph", "Security Graph"]]],
+      ["Infrastructure", [["api", "API"], ["docs", "Docs"], ["dlguide", "Download Guide"]]],
     ];
-    // Append the 802 Toolbox "mini-tools" (from webtools-catalog.js) so the app grid
-    // mirrors the site's full ~1,000-tool catalog, not just the platforms. Each opens
+    // Append the Toolbox "mini-tools" (from webtools-catalog.js) so the app grid
+    // mirrors the site's tool catalog, not just the platforms. Each opens
     // via the same ?app=1 guest deep-link.
     if (Array.isArray(window.WT_MINI)) GROUPS.push(...window.WT_MINI);
     const platformN = GROUPS.reduce((a, [, items]) => a + items.length, 0);
@@ -2119,7 +2086,7 @@ ${ollamaLine}`;
     el.innerHTML = `
       <div id="wt-catalog">
         <h1>Web tools</h1>
-        <p class="sub"><b>${nativeN} tools run offline right here in the app</b> — no browser, no network, nothing leaves this machine. ${platformN} larger platforms (CITADEL, PHANTOM, HYDRA…) open live from darknode.ai.</p>
+        <p class="sub"><b>${nativeN} tools run offline right here in the app</b> — no browser, no network, nothing leaves this machine. ${platformN} larger platforms open live from darknode.ai.</p>
         <div class="seg" id="wt-tabs" style="margin-bottom:12px">
           <button data-tab="native" class="on">Toolbox &middot; offline (${nativeN})</button>
           <button data-tab="web">Platforms &middot; live (${platformN})</button>
@@ -2223,7 +2190,7 @@ ${ollamaLine}`;
   },
   training(el) {
     const n = Object.values(TRAINING_APP).reduce((a, b) => a + b.length, 0);
-    renderDir(el, "Training", n + " places to sharpen your skills — hands-on labs, wargames, CTFs, and bug-bounty platforms. Opens in your browser.", TRAINING_APP);
+    renderDir(el, "Training", n + " places to sharpen your skills — hands-on labs, wargames, CTFs, blue team labs and defensive references. Opens in your browser.", TRAINING_APP);
   },
 
   wordlists(el) {
@@ -3970,7 +3937,7 @@ function palFuzzy(hay, needle) {
 }
 function openPalette() {
   if ($("#pal")) return;
-  const secs = [["home", "Darknode AI (chat)"], ["dash", "Dashboard"], ["audit", "Workstation Audit (CIS Level 1 checks for this machine)"], ["flagship", "Web tools (CITADEL, PHANTOM, full darknode.ai catalog)"], ["runner", "Terminal"], ["recon", "Recon (DNS/WHOIS/headers)"], ["scanner", "Port scanner"], ["fuzzer", "Content fuzzer"], ["playbooks", "Playbooks"], ["lab", "Practice targets (DVWA, Juice Shop...)"], ["vms", "Virtual machines (QEMU/KVM runner)"], ["cloud", "Cloud (AWS / GCP / Azure / K8s)"], ["wordlists", "Wordlists"], ["arsenal", "Arsenal (external tools)"], ["training", "Training labs and CTFs"], ["http", "HTTP request"], ["cve", "CVE search"], ["encode", "Encode / decode / hash"], ["forensics", "File forensics (hash / entropy / strings / type)"], ["refs", "Reference (regex, status, ports)"], ["loot", "Loot"], ["notes", "Notes"], ["agent", "Agent (autonomous AI)"], ["api", "API (server & endpoints)"], ["settings", "Settings"]];
+  const secs = [["home", "Darknode AI (chat)"], ["dash", "Dashboard"], ["audit", "Workstation Audit (CIS Level 1 checks for this machine)"], ["flagship", "Web tools (full darknode.ai catalog)"], ["runner", "Terminal"], ["recon", "Recon (DNS/WHOIS/headers)"], ["scanner", "Port scanner"], ["fuzzer", "Content fuzzer"], ["playbooks", "Playbooks"], ["lab", "Practice targets (DVWA, Juice Shop...)"], ["vms", "Virtual machines (QEMU/KVM runner)"], ["cloud", "Cloud (AWS / GCP / Azure / K8s)"], ["wordlists", "Wordlists"], ["arsenal", "Arsenal (external tools)"], ["training", "Training labs and CTFs"], ["http", "HTTP request"], ["cve", "CVE search"], ["encode", "Encode / decode / hash"], ["forensics", "File forensics (hash / entropy / strings / type)"], ["refs", "Reference (regex, status, ports)"], ["loot", "Loot"], ["notes", "Notes"], ["agent", "Agent (autonomous AI)"], ["api", "API (server & endpoints)"], ["settings", "Settings"]];
   const items = [...secs.map(([s, n]) => ({ t: "sec", id: s, name: n, desc: "Go to " + n })), ...(_pbList || []).map((pb) => ({ t: "pb", id: pb.id, name: "Playbook: " + pb.name, desc: pb.desc }))];
   const ov = document.createElement("div"); ov.id = "pal"; ov.className = "pal";
   ov.innerHTML = `<div class="pal-box"><input class="pal-in" id="pal-in" placeholder="Jump to a section or run a playbook..." spellcheck="false"><div class="pal-list" id="pal-list"></div></div>`;

@@ -5,7 +5,7 @@
 # Darknode (desktop app)
 
 The Darknode security console — a cross-platform Electron app: an AI assistant, a
-QEMU VM runner that boots VMs and OS images (incl. Darknode OS), a native port scanner, DNS/WHOIS/TLS
+QEMU VM runner that boots VMs from an ISO, a native port scanner, DNS/WHOIS/TLS
 recon, a code workbench, live terminals, MCP, and enterprise governance.
 
 ## Architecture
@@ -18,7 +18,7 @@ recon, a code workbench, live terminals, MCP, and enterprise governance.
    Main process  (main.js — IPC handlers)
         |
         +-- AI          streaming: Ollama (local) · Claude · OpenAI-compatible
-        +-- VM runner   QEMU: create qcow2 disks + boot an ISO (run Darknode OS or any image)
+        +-- VM runner   QEMU: create qcow2 disks + boot an ISO
         +-- Recon       scan · dns · whois · tls · subdomains · fuzz
         +-- Dev         git / github · pty terminals · MCP client
         +-- Governance  usage ledger · compliance bundle
@@ -68,8 +68,7 @@ npm test                       # run the unit/native-path/security test suite
 ## Status
 
 Active. The VM runner creates qcow2 disks and boots VMs from a chosen ISO directly
-from the app (including the Darknode OS image built by the darknode-os-distro repo).
-It runs and boots VMs; it does not itself build an OS — that lives in darknode-os-distro/core.
+from the app. It runs and boots VMs; it does not build or download an OS image.
 
 ## What works offline vs online
 
@@ -86,7 +85,7 @@ exact about what that means (measured 2026-10-04):
   and the "Web tools" grid (which opens the darknode.ai catalog in the system browser).
 
 Tool-count note: the app ships **73** offline in-app tools (the CLI-tool launcher
-was removed 2026-12-04 when the app became defensive-only), and mirrors **802** darknode.ai Toolbox tiles (external links). The
+was removed 2026-12-04 when the app became defensive-only), and mirrors **277** darknode.ai Toolbox tiles (external links; tiles the site no longer has were removed 2026-12-05). The
 older "164+ tools" figure is not reproducible against this tree; use the measured
 numbers above.
 
