@@ -33,6 +33,7 @@ const TERMS = [
   /google ?dorks?|\bghdb\b|exploit lab|red team operator/i,
   /bug[ -]?bount(y|ies)|hackerone|hacktivity|bugcrowd|intigriti|yeswehack/i,
   /darknode[ -]?os\b/i,
+  /pwn\.college|pwnable\.kr|pentesterlab|hackthissite/i,
 ];
 
 // Defensive mentions, each explained.
@@ -42,8 +43,6 @@ const ALLOW = [
   { file: /^(renderer\/app\.js|lib\/toolkit\/net\.js)$/, phrase: '4444: "metasploit"', why: "service-name label for port 4444; an open 4444 on your machine is a compromise indicator" },
   { file: "renderer/app.js", phrase: "Metasploitable", why: "deliberately vulnerable practice VM, run on this machine's host-only network" },
   { file: "renderer/app.js", phrase: "metasploitable", why: "download URL of that practice VM" },
-  { file: "renderer/app.js", phrase: "PentesterLab", why: "training-site name in the Training directory" },
-  { file: "renderer/app.js", phrase: "pentesterlab.com", why: "that training site's URL" },
   { file: "renderer/app.js", phrase: "Basic Pentesting 1", why: "practice-VM name in the vulnerable-VM directory" },
   { file: "renderer/app.js", phrase: "basic-pentesting-1", why: "that practice VM's URL" },
   { file: "lib/scope/hosts.js", phrase: "sqlmap hydra medusa", why: "the AI host guard names network commands so it can catch the host they target and hold the call" },
