@@ -297,8 +297,8 @@ function pickAgentModel(ms) {
 }
 // Turn a model's reply (a code block or a bare command line) into an executable shell command.
 // Shared by the Agent's execution bridge and the Local AI's autonomous mode.
-const _CMD_RE = /\b(nmap|masscan|msfconsole|msfvenom|searchsploit|hydra|medusa|sqlmap|nikto|gobuster|dirb|feroxbuster|ffuf|wfuzz|enum4linux|smbclient|smbmap|rpcclient|showmount|nc|ncat|netcat|telnet|ftp|ssh|scp|curl|wget|whoami|uname|cat|ls|grep|awk|sed|chmod|python3?|ruby|perl|bash|use\s+(exploit|auxiliary|post|payload)|set\s+[A-Z])/i;
-const _OUT_RE = /(Nmap scan report|PORT\s+STATE\s+SERVICE|Starting Nmap|meterpreter\s*>|command not found|Traceback \(most recent|\b\d{1,5}\/tcp\s+open)/i;
+const _CMD_RE = /\b(nmap|masscan|nikto|gobuster|dirb|feroxbuster|ffuf|wfuzz|enum4linux|smbclient|smbmap|rpcclient|showmount|nc|ncat|netcat|telnet|ftp|ssh|scp|curl|wget|whoami|uname|cat|ls|grep|awk|sed|chmod|python3?|ruby|perl|bash)/i;
+const _OUT_RE = /(Nmap scan report|PORT\s+STATE\s+SERVICE|Starting Nmap|command not found|Traceback \(most recent|\b\d{1,5}\/tcp\s+open)/i;
 function commandFromText(text) {
   if (!text) return null;
   const s = String(text);
@@ -306,11 +306,6 @@ function commandFromText(text) {
   const pick = blocks.find((b) => _CMD_RE.test(b.code) && !_OUT_RE.test(b.code));
   if (pick) {
     let { lang, code } = pick;
-    if (/^\s*(use\s+(exploit|auxiliary|post|payload)|set\s+[A-Za-z])/im.test(code) && !/^#!/.test(code) && !/^(python|py|python3|ruby|rb|perl|pl)$/.test(lang)) {
-      const cmds = code.split("\n").map((l) => l.trim().replace(/^msf\d?\s*>?\s*/i, "").replace(/^\s*[$#]\s*/, "")).filter((l) => l && !l.startsWith("#"));
-      if (!cmds.some((c) => /^(run|exploit)\b/i.test(c))) cmds.push("run");
-      return "msfconsole -q -x " + JSON.stringify(cmds.join("; ") + "; exit -y");
-    }
     if (/^(python|py|python3)$/.test(lang)) return "python3 - <<'DARKNODE_EOF'\n" + code + "\nDARKNODE_EOF";
     if (/^(ruby|rb)$/.test(lang)) return "ruby - <<'DARKNODE_EOF'\n" + code + "\nDARKNODE_EOF";
     if (/^(perl|pl)$/.test(lang)) return "perl - <<'DARKNODE_EOF'\n" + code + "\nDARKNODE_EOF";
@@ -671,9 +666,7 @@ const CLOUD_CMDS = {
     "Audit frameworks": [
       ["Prowler (full audit)", "prowler aws"],
       ["ScoutSuite", "scout aws"],
-      ["Pacu (exploitation)", "pacu"],
       ["CloudMapper collect", "cloudmapper collect --account NAME"],
-      ["enumerate-iam (brute perms)", "enumerate-iam --access-key AK --secret-key SK"],
     ],
   },
   GCP: [
@@ -718,7 +711,6 @@ const ARSENAL_APP = {
     ["CyberChef", "https://gchq.github.io/CyberChef/", "The cyber swiss-army knife — encode, decode, crypto"],
     ["regex101", "https://regex101.com/", "Build and debug regular expressions live"],
     ["JWT.io", "https://jwt.io/", "Decode, verify, and craft JSON Web Tokens"],
-    ["CrackStation", "https://crackstation.net/", "Free lookup of unsalted hash to plaintext"],
     ["dcode.fr", "https://www.dcode.fr/en", "Huge collection of cipher and encoding tools"],
     ["explainshell", "https://explainshell.com/", "Break down any shell command flag by flag"],
   ],
@@ -730,14 +722,6 @@ const ARSENAL_APP = {
     ["urlscan.io", "https://urlscan.io/", "Scan and analyse websites safely"],
     ["GreyNoise", "https://viz.greynoise.io/", "See who's scanning the internet"],
     ["OSINT Framework", "https://osintframework.com/", "Directory of OSINT tools by category"],
-  ],
-  "Cheatsheets & payloads": [
-    ["HackTricks", "https://book.hacktricks.xyz/", "The pentester's bible for every service"],
-    ["PayloadsAllTheThings", "https://github.com/swisskyrepo/PayloadsAllTheThings", "Payloads and bypasses for every web bug"],
-    ["GTFOBins", "https://gtfobins.github.io/", "Unix binaries to bypass local restrictions"],
-    ["LOLBAS", "https://lolbas-project.github.io/", "Living-off-the-land binaries for Windows"],
-    ["OWASP Cheat Sheets", "https://cheatsheetseries.owasp.org/", "Concise defensive guidance per topic"],
-    ["revshells.com", "https://www.revshells.com/", "Reverse shell generator for every language"],
   ],
   "Malware analysis": [
     ["VirusTotal", "https://www.virustotal.com/", "Scan files/URLs against 70+ engines"],
@@ -753,6 +737,7 @@ const ARSENAL_APP = {
     ["MDN Web Docs", "https://developer.mozilla.org/", "The reference for web platform APIs"],
     ["crontab.guru", "https://crontab.guru/", "Decode and build cron schedules"],
     ["Can I use", "https://caniuse.com/", "Browser support tables for web features"],
+    ["OWASP Cheat Sheets", "https://cheatsheetseries.owasp.org/", "Concise defensive guidance per topic"],
   ],
 };
 const TRAINING_APP = {
@@ -801,44 +786,6 @@ const VM_TARGETS = {
     ["VulnHub (browse all)", "https://www.vulnhub.com/", "Hundreds more downloadable VMs"],
   ],
 };
-const _enc = encodeURIComponent, _gs = (host, q) => "https://www.google.com/search?q=" + _enc(q + " site:" + host);
-// [name, host, home, searchUrl(query)]
-const EXPLOIT_GROUPS = {
-  "Exploits & PoCs": [
-    ["Exploit-DB", "exploit-db.com", "https://www.exploit-db.com/", (q) => "https://www.exploit-db.com/search?q=" + _enc(q)],
-    ["Packet Storm", "packetstormsecurity.com", "https://packetstormsecurity.com/", (q) => "https://packetstormsecurity.com/search/?q=" + _enc(q)],
-    ["Metasploit modules", "rapid7.com/db", "https://www.rapid7.com/db/", (q) => "https://www.rapid7.com/db/?q=" + _enc(q) + "&type=metasploit"],
-    ["CXSecurity", "cxsecurity.com", "https://cxsecurity.com/exploit/", (q) => _gs("cxsecurity.com", q)],
-    ["SecurityFocus (archive)", "securityfocus.com", "https://web.archive.org/web/2020id_/https://www.securityfocus.com/bid", (q) => _gs("securityfocus.com", q)],
-    ["Trickest CVE PoCs", "github.com/trickest/cve", "https://github.com/trickest/cve", (q) => "https://github.com/search?q=" + _enc("repo:trickest/cve " + q) + "&type=code"],
-  ],
-  "CVE & advisories": [
-    ["NVD", "nvd.nist.gov", "https://nvd.nist.gov/vuln/search", (q) => "https://nvd.nist.gov/vuln/search/results?query=" + _enc(q)],
-    ["CVE Details", "cvedetails.com", "https://www.cvedetails.com/", (q) => "https://www.cvedetails.com/google-search-results.php?q=" + _enc(q)],
-    ["CISA KEV", "cisa.gov", "https://www.cisa.gov/known-exploited-vulnerabilities-catalog", (q) => "https://www.cisa.gov/known-exploited-vulnerabilities-catalog?search_api_fulltext=" + _enc(q)],
-    ["OpenCVE", "opencve.io", "https://www.opencve.io/", (q) => _gs("opencve.io", q)],
-    ["Vulners", "vulners.com", "https://vulners.com/", (q) => "https://vulners.com/search?query=" + _enc(q)],
-    ["Bugcrowd VRT", "bugcrowd.com", "https://bugcrowd.com/vulnerability-rating-taxonomy", () => "https://bugcrowd.com/vulnerability-rating-taxonomy"],
-  ],
-  "Attack-surface engines": [
-    ["Shodan", "shodan.io", "https://www.shodan.io/", (q) => "https://www.shodan.io/search?query=" + _enc(q)],
-    ["Censys", "search.censys.io", "https://search.censys.io/", (q) => "https://search.censys.io/search?resource=hosts&q=" + _enc(q)],
-    ["ZoomEye", "zoomeye.org", "https://www.zoomeye.org/", (q) => "https://www.zoomeye.org/searchResult?q=" + _enc(q)],
-    ["FOFA", "fofa.info", "https://en.fofa.info/", (q) => _gs("fofa.info", q)],
-    ["Criminal IP", "criminalip.io", "https://www.criminalip.io/", (q) => "https://www.criminalip.io/en/search?query=" + _enc(q)],
-    ["ONYPHE", "onyphe.io", "https://www.onyphe.io/", (q) => _gs("onyphe.io", q)],
-    ["LeakIX", "leakix.net", "https://leakix.net/", (q) => "https://leakix.net/search?scope=leak&q=" + _enc(q)],
-  ],
-  "Threat intel & OSINT": [
-    ["Intelligence X", "intelx.io", "https://intelx.io/", (q) => "https://intelx.io/?s=" + _enc(q)],
-    ["Pulsedive", "pulsedive.com", "https://pulsedive.com/", (q) => "https://pulsedive.com/indicator/?ioc=" + _enc(q)],
-    ["GrayHat Warfare", "grayhatwarfare.com", "https://buckets.grayhatwarfare.com/", (q) => "https://buckets.grayhatwarfare.com/results?keywords=" + _enc(q)],
-    ["HackerOne Hacktivity", "hackerone.com", "https://hackerone.com/hacktivity", () => "https://hackerone.com/hacktivity"],
-    ["MITRE ATT&CK", "attack.mitre.org", "https://attack.mitre.org/", (q) => _gs("attack.mitre.org", q)],
-    ["Tor Browser", "torproject.org", "https://www.torproject.org/download/", () => "https://www.torproject.org/download/"],
-  ],
-};
-
 function renderDir(el, title, sub, data) {
   const cats = Object.keys(data);
   el.innerHTML = `
@@ -1821,7 +1768,7 @@ const sections = {
           ${qa("cve", "CVE search", "Live lookup against the NVD database")}
           ${qa("lab", "Practice targets", "Launch DVWA, Juice Shop and more")}
           ${qa("cloud", "Cloud", "AWS/GCP/Azure audit + S3 checker")}
-          ${qa("wordlists", "Wordlists", "Fetch standard lists or generate one")}
+          ${qa("wordlists", "Wordlists", "Content-discovery lists for the fuzzer")}
         </div>
         <h2>Toolbox</h2>
         <div class="grid">
@@ -1995,24 +1942,6 @@ ${ollamaLine}`;
     $("#s3name", el).onkeydown = (e) => { if (e.key === "Enter") checkS3(); };
   },
 
-  exploits(el) {
-    const groups = Object.keys(EXPLOIT_GROUPS);
-    const total = groups.reduce((a, g) => a + EXPLOIT_GROUPS[g].length, 0);
-    el.innerHTML = `
-      <h1>Exploit databases</h1>
-      <p class="sub">${total} exploit, CVE, attack-surface, and threat-intel sources. Type a term, then pick a source (opens in your browser). searchsploit runs a local Exploit-DB search. For authorized research only.</p>
-      <div class="card" style="max-width:960px">
-        <div class="run-bar"><input class="f mono" id="edbq" placeholder="term, CVE-2021-44228, product, IP, or query..." spellcheck="false" style="flex:1"><button class="btn ghost" id="edbss">searchsploit</button></div>
-        <div class="muted" style="font-size:.8rem;margin-top:7px">Pre-filled from the TARGET bar.</div>
-      </div>
-      <div id="edbwrap">${groups.map((g) => `<div class="cloud-cat">${esc(g)}</div><div class="arse-grid">${EXPLOIT_GROUPS[g].map((s, i) => `<button class="arse-card" data-g="${esc(g)}" data-i="${i}"><div class="an">${esc(s[0])} <span class="ax">&#8599;</span></div><div class="au">${esc(s[1])}</div></button>`).join("")}</div>`).join("")}</div>`;
-    const term = () => ($("#edbq", el).value || "").trim();
-    $("#edbq", el).value = targetVal() || "";
-    $("#edbwrap", el).onclick = (e) => { const b = e.target.closest("[data-g]"); if (!b) return; const s = EXPLOIT_GROUPS[b.dataset.g][+b.dataset.i], t = term(); S.openExternal(t ? s[3](t) : s[2]); };
-    $("#edbss", el).onclick = () => go("runner", { cmd: "searchsploit " + term() });
-    $("#edbq", el).onkeydown = (e) => { if (e.key === "Enter") { const s = EXPLOIT_GROUPS["Exploits & PoCs"][0]; S.openExternal(term() ? s[3](term()) : s[2]); } };
-  },
-
   async vms(el) {
     stopVmConsole();
     const dirHtml = Object.entries(VM_TARGETS).map(([cat, items]) => `<div class="cloud-cat">${esc(cat)}</div><div class="arse-grid">${items.map(([n, u, d]) => `<button class="arse-card" data-url="${esc(u)}"><div class="an">${esc(n)} <span class="ax">&#8599;</span></div><div class="ad">${esc(d)}</div><div class="au">${esc(u.replace(/^https?:\/\//, "").replace(/\/$/, ""))}</div></button>`).join("")}</div>`).join("");
@@ -2155,7 +2084,6 @@ ${ollamaLine}`;
     const D = "https://darknode.ai/";
     const GROUPS = [
       ["Flagship dashboards", [["hydra", "HYDRA Engine"], ["aegis", "AEGIS Ops Center"], ["vanguard", "VANGUARD"], ["phantom", "PHANTOM"], ["citadel", "CITADEL"], ["oracle", "ORACLE"], ["spectre", "SPECTRE"], ["crucible", "CRUCIBLE"], ["navarch", "NAVARCH"], ["secdash", "Security Dashboard"]]],
-      ["Offensive Security", [["attacksim", "Threat Simulator"], ["cracklab", "Password Security Lab"], ["exploitdb", "Vulnerability Database"], ["exploitdev", "Security Research Lab"], ["packetcraft", "Packet Crafter"], ["passwordtools", "Password Tools"], ["payloads", "Test Script Forge"], ["payloadgen", "Test Script Generator"], ["pentestconsole", "Security Assessment"], ["privesc", "Privilege Analysis"], ["reverseshell", "Remote Access Testing"]]],
       ["Security Labs", [["firewall", "Firewall Rules"], ["webshell", "Terminal"], ["wirelesslab", "Wireless Lab"], ["xsslab", "Web Security Lab"], ["socialeng", "Social Engineering"]]],
       ["Reconnaissance", [["addressintel", "Address Intel"], ["asnexplorer", "ASN Explorer"], ["attacksurf", "Exposure Mapping"], ["dns", "DNS Toolkit"], ["dnsenum", "DNS Enumeration"], ["dnsrecon", "DNS Recon"], ["ghdb", "Google Dorking"], ["netmap", "Network Mapper"], ["reconplanner", "Recon Planner"], ["securityscanner", "Security Scanner"], ["subdomains", "Subdomain Enum"], ["tools", "Scanner Suite"], ["wayback", "Wayback Machine"]]],
       ["OSINT", [["corstester", "CORS Tester"], ["emailintel", "Email Intel"], ["favicon", "Favicon Hasher"], ["headeranalyzer", "Header Analyzer"], ["httpinspector", "HTTP Inspector"], ["httpprobe", "HTTP Probe"], ["ipgeolocation", "IP Geolocation"], ["iptools", "IP Tools"], ["osint", "OSINT Dashboard"], ["osintemail", "OSINT Email Intel"], ["techfingerprint", "Tech Fingerprint"], ["whoisrecon", "WHOIS Recon"]]],
@@ -2174,7 +2102,7 @@ ${ollamaLine}`;
       ["Investigations", [["investigation", "Investigation Workspace"], ["secgraph", "Security Graph"], ["casemgmt", "Case Manager"]]],
       ["Infrastructure", [["api", "API"], ["docs", "Docs"], ["education", "Education"], ["downloads", "Darknode OS"], ["dlguide", "Download Guide"], ["privatecloud", "Private Cloud"], ["setup", "Local Setup"]]],
     ];
-    // Append the 843 Toolbox "mini-tools" (from webtools-catalog.js) so the app grid
+    // Append the 802 Toolbox "mini-tools" (from webtools-catalog.js) so the app grid
     // mirrors the site's full ~1,000-tool catalog, not just the platforms. Each opens
     // via the same ?app=1 guest deep-link.
     if (Array.isArray(window.WT_MINI)) GROUPS.push(...window.WT_MINI);
@@ -2299,51 +2227,17 @@ ${ollamaLine}`;
   },
 
   wordlists(el) {
+    // Content-discovery lists for the fuzzer (paths and files on your own sites). Password lists
+    // and password-guess generators were removed 2026-12-04: the app is defensive-only.
     const REFS = [
       ["SecLists (the big one)", "git clone https://github.com/danielmiessler/SecLists.git"],
-      ["rockyou.txt (Kali)", "gzip -d /usr/share/wordlists/rockyou.txt.gz"],
       ["Assetnote wordlists", "wget -r --no-parent https://wordlists-cdn.assetnote.io/data/"],
       ["Directories (common)", "/usr/share/wordlists/dirb/common.txt"],
-      ["cewl — spider a site for words", "cewl -d 2 -m 5 -w wordlist.txt https://TARGET"],
-      ["crunch — generate by pattern", "crunch 8 8 -t Pass@@@@ -o out.txt"],
-      ["cupp — profile-based passwords", "cupp -i"],
-      ["hashcat rules (best64)", "hashcat -a 0 -m 0 hash.txt rockyou.txt -r /usr/share/hashcat/rules/best64.rule"],
     ];
     el.innerHTML = `
       <h1>Wordlists</h1>
-      <p class="sub">Grab standard wordlists, or generate a targeted one from a base word right here.</p>
-      <div class="card" style="max-width:860px">
-        <div class="lbl">Targeted wordlist generator</div>
-        <div class="run-bar"><input class="f mono" id="wlbase" placeholder="base word (company, name, product...)" spellcheck="false" style="flex:1"><button class="btn" id="wlgo">Generate</button></div>
-        <div class="run-status" id="wlstat"></div>
-        <pre class="out" id="wlout" hidden style="margin-top:8px;max-height:320px;overflow:auto"></pre>
-        <button class="btn ghost sm" id="wlcopy" hidden style="margin-top:8px">copy all</button>
-      </div>
+      <p class="sub">Standard content-discovery lists for the fuzzer: paths and files to look for on sites you own or have verified.</p>
       <div class="card" style="max-width:860px"><div class="lbl">Standard wordlists</div>${REFS.map(([l, c]) => `<div class="cs-line"><div class="cs-label">${esc(l)}</div><div class="cs-cmd"><code>${esc(c)}</code><button class="cs-copy" data-cp="${esc(c)}">copy</button></div></div>`).join("")}</div>`;
-    const WL_CAP = 400;
-    function genWordlist(base) {
-      base = base.trim(); if (!base) return [];
-      const caps = new Set([base.toLowerCase(), base.toUpperCase(), base[0].toUpperCase() + base.slice(1).toLowerCase()]);
-      const leet = (w) => w.replace(/a/gi, "4").replace(/e/gi, "3").replace(/i/gi, "1").replace(/o/gi, "0").replace(/s/gi, "$");
-      const years = ["", "1", "12", "123", "1234", "!", "@", "#", "2023", "2024", "2025", "2026", "01", "007", "69"];
-      const out = new Set();
-      for (const c of caps) { out.add(c); for (const y of years) { out.add(c + y); out.add(c + y + "!"); } out.add(leet(c)); out.add(leet(c) + "!"); }
-      return [...out];
-    }
-    const stat = $("#wlstat", el), out = $("#wlout", el), copy = $("#wlcopy", el);
-    function run() {
-      const all = genWordlist($("#wlbase", el).value);
-      if (!all.length) { stat.textContent = "enter a base word"; out.hidden = true; copy.hidden = true; return; }
-      const list = all.slice(0, WL_CAP);
-      stat.className = "run-status ok";
-      stat.textContent = all.length > WL_CAP
-        ? `showing ${list.length} of ${all.length} candidates (capped at ${WL_CAP})`
-        : `${list.length} candidate${list.length === 1 ? "" : "s"} generated`;
-      out.hidden = false; out.textContent = list.join("\n"); copy.hidden = false;
-    }
-    $("#wlgo", el).onclick = run;
-    $("#wlbase", el).onkeydown = (e) => { if (e.key === "Enter") run(); };
-    copy.onclick = () => { navigator.clipboard?.writeText(out.textContent); copy.textContent = "copied"; setTimeout(() => (copy.textContent = "copy all"), 1200); };
     el.onclick = (e) => { const cp = e.target.closest("[data-cp]"); if (cp) { navigator.clipboard?.writeText(cp.dataset.cp); cp.textContent = "copied"; setTimeout(() => (cp.textContent = "copy"), 1200); } };
   },
 
@@ -3866,10 +3760,7 @@ ${ollamaLine}`;
       { method: "POST", path: "/api/v1/scan/code", desc: "Scan code for security issues", req: '{"code":"...","language":"javascript"}', res: '{"status":"complete","findings":[{"severity":"critical","title":"SQL Injection","line":1}]}' },
       { method: "POST", path: "/api/v1/osint/domain", desc: "OSINT lookup on a domain", req: '{"domain":"example.com"}', res: '{"domain":"example.com","subdomains":["www","mail"],"technologies":["nginx"]}' },
       { method: "POST", path: "/api/v1/osint/email", desc: "Check email in breach databases", req: '{"email":"user@example.com"}', res: '{"breached":true,"breaches":[{"name":"ExampleBreach","date":"2023-01-15"}]}' },
-      { method: "POST", path: "/api/v1/hash/crack", desc: "Identify and crack a hash", req: '{"hash":"5d41402abc4b2a76b9719d911017c592"}', res: '{"type":"MD5","cracked":true,"plaintext":"hello"}' },
       { method: "POST", path: "/api/v1/encode", desc: "Encode or decode data", req: '{"data":"hello","operation":"encode","format":"base64"}', res: '{"result":"aGVsbG8=","format":"base64"}' },
-      { method: "POST", path: "/api/v1/generate/payload", desc: "Generate a reverse shell payload", req: '{"type":"reverse-shell","language":"python","lhost":"10.10.14.1","lport":4444}', res: '{"payload":"python3 -c ...","type":"reverse-shell"}' },
-      { method: "POST", path: "/api/v1/ai/ask", desc: "Ask the security AI a question", req: '{"question":"How do I test for blind SQLi?"}', res: '{"answer":"Blind SQLi can be detected using...","sources":["OWASP"]}' },
     ];
     const target = document.getElementById("target");
     const host = (target && target.value.trim()) || "localhost";
@@ -4024,7 +3915,7 @@ let curSec = "dash";
 // Per-section accent tint (does NOT override the user's chosen --acc; used for headings, active bar, page strip).
 const SECTION_HUE = {
   audit: "#38bdf8",
-  recon: "#ff6b81", scanner: "#ff6b81", fuzzer: "#ff6b81", playbooks: "#ff6b81", exploits: "#ff6b81", lab: "#ff6b81",
+  recon: "#ff6b81", scanner: "#ff6b81", fuzzer: "#ff6b81", playbooks: "#ff6b81", lab: "#ff6b81",
   vms: "#38bdf8", cloud: "#38bdf8",
   http: "#2ee6a6", cve: "#2ee6a6", encode: "#2ee6a6", forensics: "#2ee6a6", refs: "#2ee6a6", wordlists: "#2ee6a6", loot: "#2ee6a6", notes: "#2ee6a6",
   arsenal: "#a78bfa", training: "#a78bfa",
@@ -4063,7 +3954,7 @@ function palFuzzy(hay, needle) {
 }
 function openPalette() {
   if ($("#pal")) return;
-  const secs = [["home", "Darknode AI (chat)"], ["dash", "Dashboard"], ["audit", "Workstation Audit (CIS Level 1 checks for this machine)"], ["flagship", "Web tools (CITADEL, PHANTOM, full darknode.ai catalog)"], ["runner", "Terminal"], ["recon", "Recon (DNS/WHOIS/headers)"], ["scanner", "Port scanner"], ["fuzzer", "Content fuzzer"], ["playbooks", "Playbooks"], ["exploits", "Exploit databases"], ["lab", "Practice targets (DVWA, Juice Shop...)"], ["vms", "Virtual machines (QEMU/KVM runner)"], ["cloud", "Cloud (AWS / GCP / Azure / K8s)"], ["wordlists", "Wordlists"], ["arsenal", "Arsenal (external tools)"], ["training", "Training (labs, CTF, bug bounty)"], ["http", "HTTP request"], ["cve", "CVE search"], ["encode", "Encode / decode / hash"], ["forensics", "File forensics (hash / entropy / strings / type)"], ["refs", "Reference (regex, status, ports)"], ["loot", "Loot"], ["notes", "Notes"], ["agent", "Agent (autonomous AI)"], ["api", "API (server & endpoints)"], ["settings", "Settings"]];
+  const secs = [["home", "Darknode AI (chat)"], ["dash", "Dashboard"], ["audit", "Workstation Audit (CIS Level 1 checks for this machine)"], ["flagship", "Web tools (CITADEL, PHANTOM, full darknode.ai catalog)"], ["runner", "Terminal"], ["recon", "Recon (DNS/WHOIS/headers)"], ["scanner", "Port scanner"], ["fuzzer", "Content fuzzer"], ["playbooks", "Playbooks"], ["lab", "Practice targets (DVWA, Juice Shop...)"], ["vms", "Virtual machines (QEMU/KVM runner)"], ["cloud", "Cloud (AWS / GCP / Azure / K8s)"], ["wordlists", "Wordlists"], ["arsenal", "Arsenal (external tools)"], ["training", "Training (labs, CTF, bug bounty)"], ["http", "HTTP request"], ["cve", "CVE search"], ["encode", "Encode / decode / hash"], ["forensics", "File forensics (hash / entropy / strings / type)"], ["refs", "Reference (regex, status, ports)"], ["loot", "Loot"], ["notes", "Notes"], ["agent", "Agent (autonomous AI)"], ["api", "API (server & endpoints)"], ["settings", "Settings"]];
   const items = [...secs.map(([s, n]) => ({ t: "sec", id: s, name: n, desc: "Go to " + n })), ...(_pbList || []).map((pb) => ({ t: "pb", id: pb.id, name: "Playbook: " + pb.name, desc: pb.desc }))];
   const ov = document.createElement("div"); ov.id = "pal"; ov.className = "pal";
   ov.innerHTML = `<div class="pal-box"><input class="pal-in" id="pal-in" placeholder="Jump to a section or run a playbook..." spellcheck="false"><div class="pal-list" id="pal-list"></div></div>`;

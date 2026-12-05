@@ -86,7 +86,7 @@ exact about what that means (measured 2026-10-04):
   and the "Web tools" grid (which opens the darknode.ai catalog in the system browser).
 
 Tool-count note: the app ships **73** offline in-app tools (the CLI-tool launcher
-was removed 2026-12-04 when the app became defensive-only), and mirrors **843** darknode.ai Toolbox tiles (external links). The
+was removed 2026-12-04 when the app became defensive-only), and mirrors **802** darknode.ai Toolbox tiles (external links). The
 older "164+ tools" figure is not reproducible against this tree; use the measured
 numbers above.
 

@@ -187,7 +187,7 @@ function toUi(channel, payload) {
   const w = uiWin();
   if (w && !w.isDestroyed()) { try { w.webContents.send(channel, payload); } catch (_) {} }
 }
-const NATIVE_SECTIONS = new Set(["runner", "scanner", "fuzzer", "recon", "vms", "lab", "forensics", "loot", "exploits", "http", "playbooks", "wordlists", "cloud", "github", "agent", "home"]);
+const NATIVE_SECTIONS = new Set(["runner", "scanner", "fuzzer", "recon", "vms", "lab", "forensics", "loot", "http", "playbooks", "wordlists", "cloud", "github", "agent", "home"]);
 function reapNativeWork() {
   for (const p of procs.values()) { try { p.kill(); } catch (_) {} } procs.clear();
   for (const p of ptys.values()) { try { p.kill(); } catch (_) {} } ptys.clear();
