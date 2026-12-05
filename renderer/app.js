@@ -1675,9 +1675,9 @@ const sections = {
           const [sh, gn, ii] = await Promise.all([ net("https://internetdb.shodan.io/" + ip), net("https://api.greynoise.io/v3/community/" + ip), net("https://ipinfo.io/" + ip + "/json") ]);
           let html = "";
           if (sh.ok && sh.data) { const d = sh.data; html += box(lbl("Shodan InternetDB") + kv("Open ports", esc((d.ports || []).join(", ")) || "none") + kv("Vulnerabilities", (d.vulns || []).length ? `<span style="color:${badCol}">${esc((d.vulns || []).join(", "))}</span>` : "none listed") + kv("Tech (CPEs)", esc((d.cpes || []).slice(0, 8).join(", ") || "—")) + kv("Hostnames", esc((d.hostnames || []).join(", ") || "—")) + kv("Tags", esc((d.tags || []).join(", ") || "—"))); }
-          else html += box(lbl("Shodan InternetDB") + `<span class="muted">no data (${sh.status || sh.error})</span>`);
+          else html += box(lbl("Shodan InternetDB") + `<span class="muted">no data (${esc(sh.status || sh.error)})</span>`);
           if (gn.ok && gn.data && gn.data.ip) { const d = gn.data; html += box(lbl("GreyNoise") + kv("Classification", esc(d.classification || "?")) + kv("Internet noise", d.noise ? "yes" : "no") + kv("Benign (RIOT)", d.riot ? "yes" : "no") + kv("Actor", esc(d.name || "—")) + kv("Last seen", esc(d.last_seen || "—"))); }
-          else html += box(lbl("GreyNoise") + `<span class="muted">${gn.status === 404 ? "not seen scanning the internet" : "n/a (" + (gn.status || gn.error) + ")"}</span>`);
+          else html += box(lbl("GreyNoise") + `<span class="muted">${gn.status === 404 ? "not seen scanning the internet" : "n/a (" + esc(gn.status || gn.error) + ")"}</span>`);
           if (ii.ok && ii.data && !ii.data.error) { const d = ii.data; html += box(lbl("ipinfo") + kv("Org / ASN", esc(d.org || "—")) + kv("Location", esc([d.city, d.region, d.country].filter(Boolean).join(", ") || "—")) + kv("Hostname", esc(d.hostname || "—"))); }
           if (lsGet(AIP)) { const ab = await net("https://api.abuseipdb.com/api/v2/check?ipAddress=" + ip + "&maxAgeInDays=90", { Key: lsGet(AIP), Accept: "application/json" }); if (ab.ok && ab.data && ab.data.data) { const d = ab.data.data; html += box(lbl("AbuseIPDB") + kv("Abuse score", `<span style="color:${d.abuseConfidenceScore > 25 ? badCol : okCol}">${esc(String(d.abuseConfidenceScore))}/100</span>`) + kv("Reports", String(d.totalReports)) + kv("ISP", esc(d.isp || "—")) + kv("Usage", esc(d.usageType || "—"))); } }
           if (lsGet(VT)) { const vt = await net("https://www.virustotal.com/api/v3/ip_addresses/" + ip, { "x-apikey": lsGet(VT) }); if (vt.ok && vt.data && vt.data.data) { const s = (vt.data.data.attributes || {}).last_analysis_stats || {}; html += box(lbl("VirusTotal") + kv("Malicious", `<span style="color:${(s.malicious || 0) > 0 ? badCol : okCol}">${s.malicious || 0}</span>`) + kv("Suspicious", String(s.suspicious || 0)) + kv("Harmless", String(s.harmless || 0))); } }
@@ -1695,7 +1695,7 @@ const sections = {
           const [ct, us] = await Promise.all([ net("https://crt.sh/?q=%25." + encodeURIComponent(dom) + "&output=json"), net("https://urlscan.io/api/v1/search/?q=domain:" + encodeURIComponent(dom)) ]);
           let html = "";
           if (ct.ok && Array.isArray(ct.data)) { const subs = [...new Set(ct.data.flatMap((r) => String(r.name_value || "").split("\n")).map((s) => s.trim().toLowerCase()).filter((s) => (s === dom || s.endsWith("." + dom)) && !s.startsWith("*")))].sort(); html += box(lbl("Subdomains via crt.sh (" + subs.length + ")") + `<pre class="out" style="max-height:260px;overflow:auto;white-space:pre-wrap;font-size:.8rem">${esc(subs.join("\n") || "none found")}</pre>`); }
-          else html += box(lbl("crt.sh") + `<span class="muted">no data / timed out (${ct.status || ct.error}) — try again, crt.sh is often slow</span>`);
+          else html += box(lbl("crt.sh") + `<span class="muted">no data / timed out (${esc(ct.status || ct.error)}) — try again, crt.sh is often slow</span>`);
           if (us.ok && us.data && Array.isArray(us.data.results)) { const rows = us.data.results.slice(0, 12).map((r) => (r.page && r.page.url) || (r.task && r.task.url) || "").filter(Boolean); html += box(lbl("Recent urlscan.io scans (" + us.data.results.length + ")") + `<pre class="out" style="max-height:200px;overflow:auto;white-space:pre-wrap;font-size:.8rem">${esc(rows.join("\n") || "none")}</pre>`); }
           if (lsGet(VT)) { const vt = await net("https://www.virustotal.com/api/v3/domains/" + encodeURIComponent(dom), { "x-apikey": lsGet(VT) }); if (vt.ok && vt.data && vt.data.data) { const s = (vt.data.data.attributes || {}).last_analysis_stats || {}; html += box(lbl("VirusTotal") + kv("Malicious", `<span style="color:${(s.malicious || 0) > 0 ? badCol : okCol}">${s.malicious || 0}</span>`) + kv("Suspicious", String(s.suspicious || 0))); } }
           { const ox = await net("https://otx.alienvault.com/api/v1/indicators/domain/" + encodeURIComponent(dom) + "/general", lsGet(OTX) ? { "X-OTX-API-KEY": lsGet(OTX) } : undefined); if (ox.ok && ox.data && ox.data.pulse_info) { const pc = ox.data.pulse_info.count || 0; html += box(lbl("AlienVault OTX") + kv("Threat pulses", `<span style="color:${pc > 0 ? badCol : okCol}">${pc}</span>`)); } }
@@ -1731,7 +1731,7 @@ const sections = {
           out.innerHTML = `<p class="muted">querying VirusTotal…</p>`;
           const vt = await net("https://www.virustotal.com/api/v3/files/" + h, { "x-apikey": lsGet(VT) });
           if (vt.ok && vt.data && vt.data.data) { const a = vt.data.data.attributes || {}; const s = a.last_analysis_stats || {}; const tot = (s.malicious || 0) + (s.undetected || 0) + (s.harmless || 0) + (s.suspicious || 0); out.innerHTML = box(lbl("VirusTotal") + kv("Detections", `<span style="color:${(s.malicious || 0) > 0 ? badCol : okCol}">${s.malicious || 0} / ${tot} engines</span>`) + kv("Type", esc(a.type_description || "—")) + kv("Names", esc((a.names || []).slice(0, 3).join(", ") || "—")) + kv("Reputation", String(a.reputation || 0))); }
-          else out.innerHTML = box(`<span class="muted">${vt.status === 404 ? "unknown to VirusTotal" : "error " + (vt.status || vt.error)}</span>`);
+          else out.innerHTML = box(`<span class="muted">${vt.status === 404 ? "unknown to VirusTotal" : "error " + esc(vt.status || vt.error)}</span>`);
           done(out, "file hash");
         });
       },
@@ -1745,7 +1745,7 @@ const sections = {
           const hex = [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
           const r = await net("https://api.pwnedpasswords.com/range/" + hex.slice(0, 5));
           if (r.ok && typeof r.data === "string") { const line = r.data.split("\n").find((l) => l.split(":")[0].trim().toUpperCase() === hex.slice(5)); const c = line ? parseInt(line.split(":")[1]) : 0; out.innerHTML = box(c > 0 ? `<span style="color:${badCol}">Found in ${c.toLocaleString()} known breaches — don't use this password.</span>` : `<span style="color:${okCol}">✓ Not found in any known breach.</span>`); }
-          else out.innerHTML = box(`<span class="muted">lookup failed (${r.status || r.error})</span>`);
+          else out.innerHTML = box(`<span class="muted">lookup failed (${esc(r.status || r.error)})</span>`);
           done(out, "password");
         });
       },
@@ -1760,7 +1760,7 @@ const sections = {
           if (r.ok && t.includes("ListBucketResult")) verdict = `<span style="color:${badCol}">PUBLIC — bucket contents are world-listable.</span>`;
           else if (r.status === 403 || t.includes("AccessDenied")) verdict = `<span style="color:${okCol}">Private — listing is denied.</span>`;
           else if (r.status === 404 || t.includes("NoSuchBucket")) verdict = `<span class="muted">No such bucket.</span>`;
-          else verdict = `<span class="muted">Inconclusive (${r.status || r.error}).</span>`;
+          else verdict = `<span class="muted">Inconclusive (${esc(r.status || r.error)}).</span>`;
           out.innerHTML = box(lbl("s3://" + b) + verdict); done(out, "S3 bucket");
         });
       },
