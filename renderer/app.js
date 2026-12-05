@@ -345,19 +345,11 @@ async function runPlaybook(id, outEl, statusEl) {
   return true;
 }
 
-// ---- streamed command runner (routes output by id) ----
+// ---- streamed playbook output (routes run:data by id) ----
 let RID = 0;
 const targets = new Map(); // id -> { out, status, onEnd }
 S.onRunData((d) => { const t = targets.get(d.id); if (t) { t.out.textContent += d.chunk; t.out.scrollTop = t.out.scrollHeight; } });
 S.onRunEnd((d) => { const t = targets.get(d.id); if (t) { if (t.status) t.status.textContent = "exited (" + d.code + ")"; if (t.onEnd) t.onEnd(); targets.delete(d.id); } });
-function runInto(cmd, outEl, statusEl, onEnd) {
-  const id = "r" + (++RID);
-  outEl.textContent = "$ " + cmd + "\n";
-  if (statusEl) statusEl.textContent = "running...";
-  targets.set(id, { out: outEl, status: statusEl, onEnd });
-  S.run(id, cmd);
-  return id;
-}
 
 // ---- interactive PTY terminals (xterm.js, one per tab) ----
 const ptyTerms = new Map(); // ptyId -> xterm Terminal

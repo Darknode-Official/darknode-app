@@ -145,6 +145,16 @@ Limit: this is a guard for an AI agent, not a sandbox. A command that builds a h
 name at run time (a script file, base64, an environment variable) is not seen. The
 main-process gate still refuses a port scan or fuzz of such a host.
 
+The Assistant's shell commands (`run_command`, IPC `agent:exec`) also pass the
+main-process gate before anything is spawned, so it holds whatever the renderer
+does. `lib/scope/cmdgate.js` finds a scanning, fuzzing or brute-force tool in the
+command (after `sudo`, a path, a pipe, inside `sh -c`; a tool name that `grep`,
+`which` or a package manager only mentions does not count). Every host such a
+command names goes through `scope().enforce("scan", ...)` and is logged like a
+scanner run; a command that names no readable target (a target list file, a
+variable) is refused. The old `run` channel, which spawned a shell for the
+renderer and had no caller, is removed.
+
 ## Tests
 
 - `test/ownership/ownership.test.mjs`: the module (DNS, file, expiry, ranges,
@@ -157,6 +167,7 @@ main-process gate still refuses a port scan or fuzz of such a host.
   injected store, passive kinds open, fail-closed, audit tamper detection, and that
   the self-attestation exports are gone.
 - `test/scope/hosts.test.mjs`: host extraction for the agent guard.
+- `test/scope/cmdgate.test.mjs`: tools and targets found in agent shell commands.
 - `test/scope/scanlog.test.mjs`: allowed and refused scans logged (scan, fuzz,
   playbook, nmap), passive requests not logged, `meta` cannot grant access, no
   secrets in a line, a throwing/rejecting/hanging/unwritable log leaves the decision

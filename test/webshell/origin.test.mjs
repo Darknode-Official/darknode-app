@@ -34,7 +34,7 @@ group("webshell.origin: channel allow-list", () => {
     for (const c of ["auth:google", "openExternal", "shell:titlebar", "native:open", "vm:usage"]) assert.ok(O.channelAllowed(c, WEB), c);
     for (const c of ["run", "agent:exec", "pty:spawn", "fs:write", "fs:read", "vm:start", "secret:get", "git:push", "net:get", "gmail:oauth"]) assert.notOk(O.channelAllowed(c, WEB), c);
   });
-  test("classic keeps its full bridge", () => assert.ok(O.channelAllowed("run", CLASSIC)));
+  test("classic keeps its full bridge", () => assert.ok(O.channelAllowed("agent:exec", CLASSIC)));
 });
 
 group("webshell.origin: navigation and popups", () => {
@@ -116,7 +116,7 @@ group("preload.js: bridge exposure is origin-gated", () => {
     const c = runPreload({ argv: [], origin: "null", protocol: "file:" });
     assert.equal(c.exposed.length, 1);
     assert.equal(c.exposed[0].k, "darknode");
-    assert.equal(typeof c.exposed[0].api.run, "function");
+    assert.equal(typeof c.exposed[0].api.agentExec, "function");
   });
   test("classic preload on a web page exposes nothing", () => {
     const c = runPreload({ argv: [], origin: "https://example.com", protocol: "https:" });

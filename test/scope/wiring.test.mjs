@@ -46,6 +46,24 @@ group("scope.wiring: proof of ownership in the app", () => {
     assert.ok(app.includes("S.scanLogRecent(") && app.includes('source: "assistant:nmap_scan"'), "Settings shows it; the Assistant's nmap is labelled");
   });
 
+  test("the Assistant's shell commands are gated in main before anything is spawned", () => {
+    const h = main.indexOf('ipcMain.handle("agent:exec"');
+    assert.ok(h > 0, "agent:exec handler");
+    const body = main.slice(h, main.indexOf("const agentExecRun", h));
+    assert.ok(body.includes("await gateAgentCommand(") && body.indexOf("await gateAgentCommand(") < body.indexOf("agentExecRun("), "the gate runs before the command");
+    assert.ok(main.includes('require("./lib/scope/cmdgate")'), "uses lib/scope/cmdgate.js");
+    const g = main.slice(main.indexOf("async function gateAgentCommand("), main.indexOf("async function gateAgentCommand(") + 1200);
+    assert.ok(g.includes('await scope().enforce("scan", h,') && g.includes("return refusal(g)"), "each host goes through the scanner's gate");
+    assert.ok(g.includes("if (!probe.hosts.length)"), "a command with no readable target is refused");
+    assert.notOk(/agentExecRun\(/.test(main.slice(0, h)), "nothing calls the runner except the gated handler");
+  });
+
+  test("the unused run channel is gone", () => {
+    assert.notOk(main.includes('ipcMain.handle("run"'), "main");
+    assert.notOk(preload.includes('ipcRenderer.invoke("run"'), "preload");
+    assert.notOk(/\bS\.run\(|function runInto\(/.test(app), "renderer");
+  });
+
   test("playbooks run only through the main-process handler, gated before spawn", () => {
     const h = main.indexOf('ipcMain.handle("playbook:run"');
     assert.ok(h > 0, "playbook:run handler");
