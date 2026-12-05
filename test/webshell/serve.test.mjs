@@ -100,6 +100,20 @@ group("webshell.serve: Firebase Hosting semantics", () => {
   });
 });
 
+group("webshell.serve: regex rewrites (no SPA catch-all)", () => {
+  const H = { headers: HOSTING.headers, rewrites: [
+    { source: "/version", destination: "/version.txt" },
+    { regex: "^/pricing/?$", destination: "/pages/pricing.html" },
+    { regex: "^/(?:console(?:/|$))?(?:ai|hashsuite)?/?$", destination: "/index.html" },
+    { regex: "(", destination: "/index.html" },
+  ] };
+  const isIndex = (p) => { const r = route(root, H, "GET", p); return r.status === 200 && r.file.endsWith("index.html"); };
+  test("tool routes open the site", () => { for (const p of ["/ai", "/hashsuite", "/console/hashsuite"]) assert.ok(isIndex(p), p); });
+  test("a page that only exists in the website build falls back to index.html", () => assert.ok(isIndex("/pricing")));
+  test("unknown paths are still 404, and an invalid regex is ignored", () => assert.equal(route(root, H, "GET", "/no-such-page").status, 404));
+  test("source rules still work alongside", () => assert.ok(route(root, H, "GET", "/version").file.endsWith("version.txt")));
+});
+
 group("webshell.serve: protocol handler", () => {
   const handle = createHandler({ root, hosting: HOSTING, transform: (p, buf) => (p.endsWith(".js") ? Buffer.from(buf.toString().replace("1", "2")) : null) });
   test("serves a file with type, no-cache and hosting headers", async () => {
