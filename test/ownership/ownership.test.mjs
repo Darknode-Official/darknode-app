@@ -57,6 +57,13 @@ group("ownership", () => {
     assert.equal((await own.check("[::1]:8080")).allow, true);
   });
 
+  test("a host name with /<bits> is a range and is refused, even for a verified domain", async () => {
+    const own = make({ "_darknode-verify.example.com": ["darknode-verify=a1b2c3"] });
+    await own.verify("example.com");
+    for (const t of ["example.com/24", "www.example.com/16", "localhost.example.com/8"]) assert.equal((await own.check(t)).allow, false, t);
+    assert.equal((await own.check("https://example.com/24")).allow, true, "a URL path of digits is not a range");
+  });
+
   test("an unverified domain is refused with the steps to prove it", async () => {
     const r = await make().check("https://shop.example.com/login");
     assert.equal(r.allow, false);
