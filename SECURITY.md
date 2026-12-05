@@ -5,7 +5,18 @@ port scanning and recon checks of your own assets, and reference links — into 
 console. It ships no exploit, payload or password-attack tooling, and its active
 scans (port scan, directory fuzz, recon playbooks) run only against this machine,
 its own VMs and containers, or a domain you have proven you own (a DNS TXT record
-or a file on the site; see Settings > Verified domains).
+or a file on the site; see Settings > Verified domains). It is for defending systems
+you own or are authorized to protect.
+
+## What the app enforces, and what it cannot
+
+- The app refuses to point its own scanners at a target you have not proven you own,
+  and records every scan it runs, allowed or refused, in `scan-log.jsonl` in its data
+  folder (the path is shown in Settings > Verified domains).
+- It cannot stop you running other programs, scripts or AI agents on your computer.
+  You remain responsible for those.
+- Single header requests and certificate checks are ordinary web traffic and are not
+  gated.
 
 ## The one hard rule
 

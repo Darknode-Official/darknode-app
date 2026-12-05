@@ -92,10 +92,25 @@ numbers above.
 
 ## Scans need proof of ownership
 
-Port scans, directory fuzzing and recon playbooks run against this machine, its own
+Darknode is for defending systems you own or are authorized to protect.
+
+Port scans, directory fuzzing, recon playbooks and nmap run against this machine, its own
 VMs and containers, or a domain you have verified in Settings (a DNS TXT record or a
 `/.well-known/darknode-verify.txt` file). Single passive requests (a TLS certificate,
 one HTTP request, a DNS or WHOIS lookup) stay open. See `docs/SCOPE-ENFORCEMENT.md`.
+
+What this does and does not do:
+
+- The app refuses to point its own scanners at a target you have not proven you own,
+  and records every scan it runs, allowed or refused, as one JSON line in
+  `scan-log.jsonl` in the app's data folder (Electron `userData`, the same folder as
+  `ownership.json`). Settings > Verified domains lists the newest entries and the
+  exact path. Format: `docs/SCOPE-ENFORCEMENT.md`.
+- It cannot stop you running other programs, scripts or AI agents on your computer,
+  and you remain responsible for those. The gate keeps Darknode from being the attack
+  tool; it is not a sandbox for the rest of the machine.
+- Single header requests and certificate checks are ordinary web traffic and are not
+  gated. They stay one request per call.
 
 ## Planning documents
 

@@ -56,6 +56,53 @@ trail (`<userData>/.nexus/audit.jsonl`). A refusal returns
 `{ ok:false, blocked:true, error, howTo, steps }` so the UI can show the reason and
 the record to publish.
 
+## Scan log
+
+Every scan the app itself runs, allowed or refused, is also written as one plain JSON
+line to `<userData>/scan-log.jsonl` (`lib/scope/scanlog.js`). It is written from
+`ScopeEnforcer#enforce()` for every decision of the active class, so a handler cannot
+start a scan without a line. The handlers pass a label and source in `meta`
+(`enforce(kind, target, meta)`); `meta` is never read by the decision.
+
+```
+{"time":"2026-12-05T10:00:00.000Z","kind":"nmap","target":"www.example.com","decision":"allowed","scope":"verified","domain":"example.com","source":"scanner","ports":"22,80,443"}
+{"time":"2026-12-05T10:01:00.000Z","kind":"scan","target":"203.0.113.9","decision":"refused","reason":"...","source":"assistant:nmap_scan"}
+```
+
+| Field | Value |
+|---|---|
+| `time` | ISO 8601, UTC |
+| `kind` | `scan` (port scanner), `fuzz`, `playbook:<id>`, `nmap` |
+| `target` | host, or for a fuzz the URL with credentials, query and fragment removed |
+| `decision` | `allowed` or `refused` |
+| `scope` / `domain` | when allowed: `this-machine`, or `verified` plus the proven domain |
+| `reason` | when refused: the gate's reason |
+| `source` | `scanner`, `fuzzer`, `playbooks`, or `assistant:<tool>` |
+| `ports` | when known: the port list as ranges (`22,80-82,443`) |
+
+- The file is created on the first scan with mode 600 and capped at 5,000 lines or
+  1 MB; past either cap the oldest lines are dropped and the newest ~80% kept.
+- No secrets: text is stripped of control characters and length-capped, URL
+  credentials and query strings are dropped, and nothing from the request body,
+  headers or tokens is written.
+- A logging failure never throws, never delays the gate and never changes its
+  decision: the write is queued and not awaited.
+- Passive single requests (`tls`, `http`, `subdomains`) are not scans and are not in
+  this file; they remain in the audit trail.
+- Settings > Verified domains shows the newest 20 entries and the file path through
+  the read-only `scanlog:recent` IPC (`scanLogRecent` in the preload). No IPC writes
+  or clears the log.
+
+## The limit
+
+The gate keeps Darknode from becoming the attack tool. It cannot stop someone running
+their own programs, scripts, aliases or AI agents on their own computer, and the user
+remains responsible for those; only scans the app itself runs are gated and logged.
+A single header request or certificate check is ordinary web traffic, so those stay
+open as long as they stay single requests: `tls:cert` opens one TLS connection per
+call (`lib/net/cert.js`), and `http:request` sends one request per call (a redirect
+is followed within that call, at most 5 hops, each re-checked by the SSRF guard).
+
 ## Playbooks and nmap
 
 Recon playbooks and nmap run in the main process only. The renderer asks
@@ -110,6 +157,13 @@ main-process gate still refuses a port scan or fuzz of such a host.
   injected store, passive kinds open, fail-closed, audit tamper detection, and that
   the self-attestation exports are gone.
 - `test/scope/hosts.test.mjs`: host extraction for the agent guard.
+- `test/scope/scanlog.test.mjs`: allowed and refused scans logged (scan, fuzz,
+  playbook, nmap), passive requests not logged, `meta` cannot grant access, no
+  secrets in a line, a throwing/rejecting/hanging/unwritable log leaves the decision
+  unchanged, line and byte caps, file mode 600.
+- `test/net/single-request.test.mjs`: the certificate check is one TLS connection
+  per call and the header check one HTTP request per call, in the handlers and the
+  Recon buttons.
 - `test/scope/wiring.test.mjs`: main/preload/renderer wiring (ownership IPC present,
   old scope IPC and `tool:install` gone, every gated handler awaits the gate,
   playbooks and nmap gated in main before they spawn).
