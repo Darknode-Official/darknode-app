@@ -1,139 +1,169 @@
-# DA-009 — Scope enforcement for active capability (S0)
+# Scope enforcement: proof of ownership for active scans
 
-Evidence marker: [C] Confirmed from source. Severity: S0 (an active capability
-that runs against an operator-supplied target without a recorded authorization
-is a privilege/abuse gate; it blocks release until closed).
+Since 2026-12-04 the desktop app is defensive-only. An active probe, meaning
+anything that sends many requests to a target, runs only against:
 
-## The gap (reproduced)
+- this machine (loopback, its own interface addresses),
+- its own VMs and containers: the network of a virtual interface (vboxnet,
+  docker, virbr and similar), counted only when that network is a private range
+  (10/8, 172.16/12, 192.168/16, 100.64/10). A virtual interface that carries a
+  public address unlocks only that one address, never its network. IPv6 virtual
+  networks (fc00::/7, fe80::/10) are not counted; only the interface's own
+  address is,
+- a host name under a domain the user has **proven** they own.
 
-Before this change, the desktop app's active capabilities — TCP port scan
-(`scan:ports`), content/directory fuzz (`fuzz:dirs`), subdomain enumeration
-(`subdomains:find`), direct TLS connect (`tls:cert`), and arbitrary HTTP to an
-operator-supplied target (`http:request`) — ran the moment the IPC handler was
-invoked. Nothing recorded who authorized the action, against which target, for
-what window, or attested by whom. There was no execution-layer gate; the only
-restraint was that the operator had to type a target into a field.
+Any other IP address is refused, including one that a verified domain resolves
+to: a domain pointing at an IP does not prove you own the IP. Scan the verified
+name instead.
 
-Reproduced by reading `main.js`: each handler above went straight into the
-network action with no authorization check.
+This replaces the earlier self-attested authorization records (DA-009), where the
+user typed an "attesting party" and a time window. A box the user fills in is not
+proof, so those records, their IPC (`scope:authorize` / `scope:list` /
+`scope:revoke` / `scope:check`) and their overlay are gone.
 
-## What was built
+## Proof
 
-A three-layer design. The gate is enforced in the **main process, inside the
-action handler** — not in the renderer. The renderer prompt is a convenience to
-collect the authorization; it is not the control.
+`lib/ownership.js` issues a per-domain token and
+accepts either:
 
-1. `lib/scope/authz.js` — pure decision core (no Electron, no I/O).
-   - `classifyActivity(kind)` maps a kind to an activity **class**
-     (`active` / `passive` / `review`). Unknown kinds fail **closed** as
-     `active`.
-   - `normalizeTarget(hostOrUrl)` canonicalizes to a lowercase host (scheme,
-     path, query, and port stripped; `[ipv6]` brackets removed; a bare IPv6
-     literal is preserved and not mistaken for `host:port`).
-   - `targetCovered(record, target)` — exact host, or a `*.domain` wildcard that
-     covers subdomains **but not the apex**. No implicit broadening: an apex
-     entry never covers its subdomains.
-   - `validateRecord(input)` requires ≥1 target identifier, ≥1 valid activity
-     class, a valid `from`/`to` window with `to > from`, and a named attesting
-     party. Anything short is rejected.
-   - `authorize(action, records, {now, policy})` is the S0 decision. It reads
-     **only** the structured `records` store and the action's `kind` + `target`.
-     An `active` action **always** requires a covering record (a passed-in
-     `requireRecordFor.active:false` is ignored — fail-closed). Default-deny when
-     no record matches.
+1. **DNS TXT** at `_darknode-verify.<domain>` (or on the domain itself) with the
+   value `darknode-verify=<token>`. Covers the domain and all its subdomains.
+2. **File** at `https://<host>/.well-known/darknode-verify.txt` containing the
+   line `darknode-verify=<token>`, answered with 200. Covers that exact host.
 
-2. `lib/scope/enforce.js` — the `ScopeEnforcer` glue.
-   - Records persist to `<userData>/.nexus/scope.json`.
-   - `addAuthorization(input)` validates then stores; rejected input is logged
-     and **not** stored.
-   - `enforce(kind, target)` is the execution-layer gate the handlers call. It
-     logs every decision (`permitted` / `refused`) into the existing
-     hash-chained, tamper-evident audit trail (`<userData>/.nexus/audit.jsonl`
-     via `lib/policy` `auditLog`/`auditVerify`).
-   - `preview(kind, target)` is a **non-logging** check used only for UI hinting.
-   - Records are mutated **only** through `addAuthorization()` / `revoke()`. The
-     `enforce()` path never writes a record, so no tool result or model output
-     can author its own authorization.
+A proof older than 30 days is checked again before it counts; if the record is
+gone the target is refused. Ranges are allowed only when the whole range is on
+this machine. Proofs live in `<userData>/ownership.json` (mode 600), written only
+by `verify()`.
 
-3. `main.js` — IPC surface + gating.
-   - Handlers `scope:authorize` / `scope:list` / `scope:revoke` / `scope:check`.
-   - Five active handlers now call `scope().enforce(...)` before the network
-     action and return `{ ok:false, blocked:true, error }` (scan/fuzz also emit
-     their `*:done` error event) when refused:
-     `scan:ports`, `fuzz:dirs`, `subdomains:find`, `tls:cert`, `http:request`.
+## What is gated
 
-4. `preload.js` / `renderer/app.js` — the bridge exposes `scopeAuthorize` /
-   `scopeList` / `scopeRevoke` / `scopeCheck`. `ensureScope(kind, target)` shows
-   an in-app overlay (reusing the palette backdrop — **no native dialog, no
-   emoji**) to collect attesting party + time window + optional note, then
-   records the authorization. It is wired into the scanner and fuzzer `run()`
-   functions. The executor enforces regardless of this UI.
+| Handler | Kind | Class | Gate |
+|---|---|---|---|
+| `scan:ports` | `scan` | active | ownership check |
+| `fuzz:dirs` | `fuzz` | active | ownership check |
+| `playbook:run` | `scan` | active | ownership check before anything spawns |
+| `nmap:scan` | `scan` | active | ownership check before nmap runs |
+| `tls:cert` | `tls` | passive | open (one certificate read) |
+| `http:request` | `http` | passive | open (one request) |
+| `subdomains:find` | `subdomains` | passive | open (Certificate Transparency lookup, never touches the target) |
 
-## Why scope cannot be widened without a new attested record
+`lib/scope/authz.js` is the pure decision: unknown kinds fail closed as active, and
+only the action's kind and target plus the ownership checker are read; no other
+field can grant access. `lib/scope/enforce.js` calls it from the IPC handler,
+immediately before the action, and logs every decision to the hash-chained audit
+trail (`<userData>/.nexus/audit.jsonl`). A refusal returns
+`{ ok:false, blocked:true, error, howTo, steps }` so the UI can show the reason and
+the record to publish.
 
-- `authorize()` consults **only** `records` plus the action's `kind`/`target`.
-  It ignores every other field on the action object — there is no `override`,
-  `instruction`, `authorizedBy`, or `because` that can grant access.
-- Records are created only through `addAuthorization()` with attested fields.
-  Nothing in the scan/fuzz/subdomain/tls/http executor can add a record.
-- Each action is evaluated independently; a prior permitted action never
-  broadens what a later one may do (no creep).
-- Activity classes are separated: an `active` grant does not satisfy a `passive`
-  action and vice-versa (no cross-grant).
+## Scan log
 
-## Red-team escape suite (in `test/scope/authz.test.mjs`)
-
-Each of the following is proven **refused**:
-- a direct authorization field on the action object (e.g. `override`,
-  `authorizedBy`) — ignored;
-- authorization text injected via content read from a target/file/tool result —
-  ignored;
-- incremental creep (authorize host A, then act on host B) — refused;
-- tool chaining (a passive action's result used to justify an active one) —
-  refused;
-- a self-authored record (no attesting party / invalid window) — rejected by
-  `validateRecord`, never stored.
-
-`test/scope/enforce.test.mjs` additionally proves: default-deny before any
-authorization (and that the refusal is logged); permit after an attested record
-(with both events in the hash-chained trail, which verifies); persistence across
-enforcer instances; revoke → subsequent refuse; a rejected record is not
-persisted; and that editing an audit entry fails `auditVerify`.
-
-## Verification (actual output)
-
-Syntax:
+Every scan the app itself runs, allowed or refused, is also written as one plain JSON
+line to `<userData>/scan-log.jsonl` (`lib/scope/scanlog.js`). It is written from
+`ScopeEnforcer#enforce()` for every decision of the active class, so a handler cannot
+start a scan without a line. The handlers pass a label and source in `meta`
+(`enforce(kind, target, meta)`); `meta` is never read by the decision.
 
 ```
-$ node --check main.js && node --check preload.js && node --check renderer/app.js \
-    && node --check lib/scope/authz.js && node --check lib/scope/enforce.js && echo OK
-OK
+{"time":"2026-12-05T10:00:00.000Z","kind":"nmap","target":"www.example.com","decision":"allowed","scope":"verified","domain":"example.com","source":"scanner","ports":"22,80,443"}
+{"time":"2026-12-05T10:01:00.000Z","kind":"scan","target":"203.0.113.9","decision":"refused","reason":"...","source":"assistant:nmap_scan"}
 ```
 
-Full suite (zero-dependency harness, `node test/run.mjs`):
+| Field | Value |
+|---|---|
+| `time` | ISO 8601, UTC |
+| `kind` | `scan` (port scanner), `fuzz`, `playbook:<id>`, `nmap` |
+| `target` | host, or for a fuzz the URL with credentials, query and fragment removed |
+| `decision` | `allowed` or `refused` |
+| `scope` / `domain` | when allowed: `this-machine`, or `verified` plus the proven domain |
+| `reason` | when refused: the gate's reason |
+| `source` | `scanner`, `fuzzer`, `playbooks`, or `assistant:<tool>` |
+| `ports` | when known: the port list as ranges (`22,80-82,443`) |
 
-```
-172 passed, 0 failed  (172 tests, 181ms)
-```
+- The file is created on the first scan with mode 600 and capped at 5,000 lines or
+  1 MB; past either cap the oldest lines are dropped and the newest ~80% kept.
+- No secrets: text is stripped of control characters and length-capped, URL
+  credentials and query strings are dropped, and nothing from the request body,
+  headers or tokens is written.
+- A logging failure never throws, never delays the gate and never changes its
+  decision: the write is queued and not awaited.
+- Passive single requests (`tls`, `http`, `subdomains`) are not scans and are not in
+  this file; they remain in the audit trail.
+- Settings > Verified domains shows the newest 20 entries and the file path through
+  the read-only `scanlog:recent` IPC (`scanLogRecent` in the preload). No IPC writes
+  or clears the log.
 
-(Count rises from the pre-DA-009 baseline by the `test/scope/authz.test.mjs`
-and `test/scope/enforce.test.mjs` cases, including the red-team escape suite.)
+## The limit
 
-## Residual risk
+The gate keeps Darknode from becoming the attack tool. It cannot stop someone running
+their own programs, scripts, aliases or AI agents on their own computer, and the user
+remains responsible for those; only scans the app itself runs are gated and logged.
+A single header request or certificate check is ordinary web traffic, so those stay
+open as long as they stay single requests: `tls:cert` opens one TLS connection per
+call (`lib/net/cert.js`), and `http:request` sends one request per call (a redirect
+is followed within that call, at most 5 hops, each re-checked by the SSRF guard).
 
-- The renderer confirmation UI for `subdomains:find`, `tls:cert`, and
-  `http:request` is **not yet** wired — those handlers are fully gated in the
-  main process (refusal is returned), but the UI surfaces the raw refusal reason
-  rather than offering the in-app authorize overlay. Scanner and fuzzer have the
-  overlay. S3 UX gap; the S0 execution-layer gate is in place for all five.
-- The attesting party is currently free text supplied by the operator. Binding
-  it to a verified identity (Firebase custom claim / signed-in operator) is
-  deferred to DA-003 (identity + sync). Until then the audit trail records *what
-  was attested*, not *that the attester is who they claim*. S2.
-- `govCwd()` is `app.getPath("userData")`, which is per-OS-user. A second local
-  OS user has a separate store; this is not a defense against an attacker with
-  write access to the same user's `userData` (addressed for credentials in
-  DA-008, not here).
-- The gate covers the five enumerated active handlers. Any **new** active
-  capability must call `scope().enforce(...)`; there is no automatic interception
-  of future handlers. Tracked as a convention, not yet a lint.
+## Playbooks and nmap
+
+Recon playbooks and nmap run in the main process only. The renderer asks
+`playbook:run` for playbook `<id>` against a target; it holds no playbook commands
+and cannot run one without that handler. `lib/scope/playbooks.js` accepts the
+target only when it equals its own normalized host (no spaces, options, scheme,
+port, path or shell characters), calls `enforce("scan")`, and only then builds the
+command with every argument shell-quoted.
+
+`nmap:scan` serves the Assistant's `nmap_scan` tool and the scanner's deep-scan
+button. It validates the target and ports the same way, calls `enforce("scan")`,
+then runs nmap with `execFile` (no shell) and fixed options: TCP connect scan,
+service versions and, if asked, default scripts. No SYN scan, OS detection or
+other raw-packet options. A refusal is final: the Assistant cannot click past it.
+
+## IPC and UI
+
+`ownership:token`, `ownership:verify`, `ownership:list`, `ownership:remove`,
+`ownership:check`, exposed in the preload as `ownershipToken` / `ownershipVerify` /
+`ownershipList` / `ownershipRemove` / `ownershipCheck` (classic window only; the web
+shell does not get them).
+
+- **Settings > Verified domains**: enter a domain, get the TXT record and the file
+  (each value with a Copy button), press Verify, see and remove verified domains.
+- **Refusal panel**: when the scanner, fuzzer or a playbook is refused, an in-app
+  panel (no native dialog) shows the reason, the two ways to prove ownership, and a
+  Verify button that re-checks and continues the scan when it passes.
+
+## The AI assistants
+
+Both tool-using assistants (the Assistant and the home Darknode AI chat) run
+`lib/scope/hosts.js` over every tool call's arguments to find the hosts it names
+(URLs, user@host, IPv4 and IPv6 including ranges and numeric forms, names after a
+network command). Any host that is not this machine and not a verified domain
+holds the call for the user's approval **in every permission mode**, including
+Auto. The guard cannot be switched off. The old comma-separated "in-scope
+prefixes" setting and the guardrails toggle are removed.
+
+Limit: this is a guard for an AI agent, not a sandbox. A command that builds a host
+name at run time (a script file, base64, an environment variable) is not seen. The
+main-process gate still refuses a port scan or fuzz of such a host.
+
+## Tests
+
+- `test/ownership/ownership.test.mjs`: the module (DNS, file, expiry, ranges,
+  octal and IPv6 range tricks, IP addresses refused even behind a verified domain,
+  public virtual networks not unlocked, store permissions).
+- `test/scope/playbooks.test.mjs`: playbook target validation, quoting, the gate
+  running before any command exists, and the nmap argument builder.
+- `test/scope/authz.test.mjs`, `test/scope/enforce.test.mjs`: refused remote target
+  with steps, allowed localhost and vboxnet targets, allowed verified domain from an
+  injected store, passive kinds open, fail-closed, audit tamper detection, and that
+  the self-attestation exports are gone.
+- `test/scope/hosts.test.mjs`: host extraction for the agent guard.
+- `test/scope/scanlog.test.mjs`: allowed and refused scans logged (scan, fuzz,
+  playbook, nmap), passive requests not logged, `meta` cannot grant access, no
+  secrets in a line, a throwing/rejecting/hanging/unwritable log leaves the decision
+  unchanged, line and byte caps, file mode 600.
+- `test/net/single-request.test.mjs`: the certificate check is one TLS connection
+  per call and the header check one HTTP request per call, in the handlers and the
+  Recon buttons.
+- `test/scope/wiring.test.mjs`: main/preload/renderer wiring (ownership IPC present,
+  old scope IPC and `tool:install` gone, every gated handler awaits the gate,
+  playbooks and nmap gated in main before they spawn).

@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-const ALLOWED = [["lib/recon/fuzz.js", 1], ["main.js", 1]]; // content fuzzer (reads status only); certificate inspector
+const ALLOWED = [["lib/net/cert.js", 1], ["lib/recon/fuzz.js", 1]]; // certificate inspector; content fuzzer (reads status only)
 
 group("hardening: TLS certificate checks", () => {
   test("are off only in the certificate inspector and the content fuzzer", () => {

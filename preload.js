@@ -71,8 +71,6 @@ contextBridge.exposeInMainWorld("darknode", {
   kill: (id) => ipcRenderer.invoke("kill", id),
   which: (name) => ipcRenderer.invoke("which", name),
   agentExec: (command, cwd, timeout, autopass) => ipcRenderer.invoke("agent:exec", { command, cwd, timeout, autopass }),
-  toolInstall: (id, install) => ipcRenderer.invoke("tool:install", { id, install }),
-  onToolInstallData: (cb) => ipcRenderer.on("tool:install:data", (_e, d) => cb(d)),
   ollama: (path, body) => ipcRenderer.invoke("ollama", { path, body }),
   ollamaStream: (id, body) => ipcRenderer.invoke("ollama:stream", { id, body }),
   ollamaCancel: (id) => ipcRenderer.invoke("ollama:cancel", id),
@@ -159,12 +157,21 @@ contextBridge.exposeInMainWorld("darknode", {
   ghCreatePR: (opts) => ipcRenderer.invoke("github:createPR", opts),
   ghComment: (opts) => ipcRenderer.invoke("github:comment", opts),
   ghCreateGist: (opts) => ipcRenderer.invoke("github:createGist", opts),
-  // Scope authorization (DA-009): create/list/revoke authorization records and
-  // preview whether an active action is in scope. The real gate is enforced in main.
-  scopeAuthorize: (rec) => ipcRenderer.invoke("scope:authorize", rec),
-  scopeList: () => ipcRenderer.invoke("scope:list"),
-  scopeRevoke: (id) => ipcRenderer.invoke("scope:revoke", id),
-  scopeCheck: (kind, target) => ipcRenderer.invoke("scope:check", { kind, target }),
+  // Proof of ownership: active scans of anything but this machine need a verified domain
+  // (DNS TXT record or /.well-known file). The real gate is enforced in main.
+  ownershipToken: (domain) => ipcRenderer.invoke("ownership:token", domain),
+  ownershipVerify: (domain) => ipcRenderer.invoke("ownership:verify", domain),
+  ownershipList: () => ipcRenderer.invoke("ownership:list"),
+  ownershipRemove: (domain) => ipcRenderer.invoke("ownership:remove", domain),
+  ownershipCheck: (target) => ipcRenderer.invoke("ownership:check", target),
+  // Scan log: every scan the app ran, allowed or refused (read-only; written in main).
+  scanLogRecent: (n) => ipcRenderer.invoke("scanlog:recent", n),
+  // Recon playbooks: main validates the target, gates it like a port scan, builds and runs the
+  // command; output streams on run:data / run:end under runId.
+  playbookList: () => ipcRenderer.invoke("playbook:list"),
+  playbookRun: (opts) => ipcRenderer.invoke("playbook:run", opts),
+  // nmap with fixed safe flags, gated in main like the port scanner.
+  nmapScan: (opts) => ipcRenderer.invoke("nmap:scan", opts),
   // Credential vault (DA-008): secrets are encrypted at rest with the OS user's
   // keychain key in the main process; the renderer only ever hands over / asks
   // for a named value and never writes ciphertext itself.

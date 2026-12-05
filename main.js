@@ -8,7 +8,6 @@ const path = require("path");
 const http = require("http");
 const https = require("https");
 const net = require("net");
-const tls = require("tls");
 const dns = require("dns").promises;
 const fs = require("fs");
 const { fileURLToPath } = require("url");
@@ -23,7 +22,11 @@ const { scanPorts } = require("./lib/recon/portscan");
 const { fuzzDirs } = require("./lib/recon/fuzz");
 const cveLib = require("./lib/cve");
 const { safeFetch } = require("./lib/net/guard");
+const { readCert } = require("./lib/net/cert");
 const { ScopeEnforcer } = require("./lib/scope/enforce");
+const { createScanLog } = require("./lib/scope/scanlog");
+const { createOwnership, instructions: ownershipSteps } = require("./lib/ownership");
+const { listPlaybooks, preparePlaybook, nmapArgs } = require("./lib/scope/playbooks");
 const redactor = require("./lib/secret/redact");
 const { createVault, electronBackend } = require("./lib/secret/vault");
 const webshell = require("./lib/webshell/origin");
@@ -185,7 +188,7 @@ function toUi(channel, payload) {
   const w = uiWin();
   if (w && !w.isDestroyed()) { try { w.webContents.send(channel, payload); } catch (_) {} }
 }
-const NATIVE_SECTIONS = new Set(["runner", "scanner", "fuzzer", "recon", "vms", "lab", "forensics", "loot", "tools", "payloads", "exploits", "http", "engagement", "playbooks", "wordlists", "cloud", "github", "agent", "home"]);
+const NATIVE_SECTIONS = new Set(["runner", "scanner", "fuzzer", "recon", "vms", "lab", "forensics", "loot", "http", "playbooks", "wordlists", "cloud", "github", "agent", "home"]);
 function reapNativeWork() {
   for (const p of procs.values()) { try { p.kill(); } catch (_) {} } procs.clear();
   for (const p of ptys.values()) { try { p.kill(); } catch (_) {} } ptys.clear();
@@ -595,17 +598,6 @@ ipcMain.handle("agent:exec", (_e, { command, cwd, timeout, autopass }) => new Pr
 
 // ---- Auto-configure a tool: install on first use, streaming progress. ----
 // Privileged installs go through pkexec (graphical prompt); no password stored.
-ipcMain.handle("tool:install", (_e, { id, install }) => new Promise((res) => {
-  let cmd = String(install || "").trim();
-  if (cmd.startsWith("sudo ")) cmd = "pkexec " + cmd.slice(5).replace(/^apt install/, "apt-get install");
-  const p = spawn("/bin/bash", ["-lc", cmd]);
-  p.stdout.setEncoding("utf8"); p.stderr.setEncoding("utf8"); // decode across chunk boundaries (multibyte-safe)
-  const send = (c) => toUi("tool:install:data", { id, chunk: c });
-  p.stdout.on("data", send); p.stderr.on("data", send);
-  p.on("close", (code) => res({ ok: code === 0, code, cmd }));
-  p.on("error", (e) => { send("[error] " + e.message + "\n"); res({ ok: false, error: e.message, cmd }); });
-}));
-
 // ---- interactive PTYs (real terminals, one per tab) ----
 ipcMain.handle("pty:spawn", (_e, { cols, rows }) => {
   if (!nodePty) return { ok: false, error: "node-pty is not available in this build" };
@@ -836,10 +828,23 @@ ipcMain.handle("dai:cancel", (_e, id) => { const rq = daiReqs.get(id); if (rq) {
 
 // ---- enterprise governance: usage ledger + signed compliance bundle ----
 const govCwd = () => { try { return app.getPath("userData"); } catch (_) { return os.homedir(); } };
-// Scope-authorization enforcer (DA-009). Lazily built so app paths are ready.
-// Active capabilities (scan/fuzz/subdomains/tls/http) are gated by scope().enforce().
+// Proof of ownership (lib/ownership.js): an active probe (port scan, directory fuzz) runs
+// only against this machine, its own VMs/containers, or a domain the user proved they own
+// with a DNS TXT record or a /.well-known file. Proofs live in <userData>/ownership.json.
+// A single passive request (TLS certificate, one HTTP request, CT lookup) stays open.
+// Both are lazily built so app paths are ready; every gate decision is audit-logged.
+let _ownership = null;
+const ownership = () => _ownership || (_ownership = createOwnership({ file: path.join(govCwd(), "ownership.json") }));
 let _scope = null;
-const scope = () => _scope || (_scope = new ScopeEnforcer(govCwd()));
+// Scan log (lib/scope/scanlog.js): every scan the app runs, allowed or refused, one JSON
+// line in <userData>/scan-log.jsonl (mode 600, capped). Written from enforce(); a failure
+// to write never blocks or changes a decision.
+let _scanLog = null;
+const scanLog = () => _scanLog || (_scanLog = createScanLog({ file: path.join(govCwd(), "scan-log.jsonl") }));
+const scope = () => _scope || (_scope = new ScopeEnforcer(govCwd(), { ownership: ownership(), scanLog: scanLog() }));
+// A refusal as the renderer shows it: the reason plus the steps to prove ownership.
+const refusal = (g) => ({ ok: false, blocked: true, error: g.reason, howTo: g.howTo, steps: ownershipSteps(g.howTo) });
+const ownArg = (v) => String(v == null ? "" : v).trim().slice(0, 300);
 
 // DA-008: OS-keychain-backed credential vault. Values are encrypted with the
 // current OS user's safeStorage key (macOS Keychain / Windows DPAPI / Linux
@@ -854,10 +859,22 @@ ipcMain.handle("secret:has", (_e, name) => { try { return { ok: true, has: vault
 ipcMain.handle("secret:list", () => { try { return { ok: true, secrets: vault().list() }; } catch (e) { return { ok: false, error: String((e && e.message) || e) }; } });
 ipcMain.handle("secret:remove", (_e, name) => { try { return vault().remove(name); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; } });
 ipcMain.handle("secret:mode", () => { try { return vault().mode(); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; } });
-ipcMain.handle("scope:authorize", (_e, rec) => { try { return scope().addAuthorization(rec || {}); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; } });
-ipcMain.handle("scope:list", () => { try { return { ok: true, records: scope().list() }; } catch (e) { return { ok: false, error: String((e && e.message) || e) }; } });
-ipcMain.handle("scope:revoke", (_e, id) => { try { return scope().revoke(id); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; } });
-ipcMain.handle("scope:check", (_e, { kind, target }) => { try { return scope().preview(kind, target); } catch (e) { return { allowed: false, reason: String((e && e.message) || e) }; } });
+ipcMain.handle("ownership:token", (_e, domain) => { try { return ownership().tokenFor(ownArg(domain)); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; } });
+ipcMain.handle("ownership:verify", async (_e, domain) => {
+  try { const r = await ownership().verify(ownArg(domain)); return r.ok ? r : Object.assign({}, r, { steps: ownershipSteps(r.howTo) }); }
+  catch (e) { return { ok: false, reason: String((e && e.message) || e) }; }
+});
+ipcMain.handle("ownership:list", () => { try { return { ok: true, domains: ownership().list() }; } catch (e) { return { ok: false, error: String((e && e.message) || e), domains: [] }; } });
+ipcMain.handle("ownership:remove", (_e, domain) => { try { return ownership().remove(ownArg(domain)); } catch (e) { return { ok: false, error: String((e && e.message) || e) }; } });
+ipcMain.handle("ownership:check", async (_e, target) => {
+  try { const r = await ownership().check(ownArg(target)); return r.allow ? r : Object.assign({}, r, { steps: ownershipSteps(r.howTo) }); }
+  catch (e) { return { allow: false, reason: String((e && e.message) || e) }; }
+});
+// Read-only view of the scan log for Settings: the newest entries and the file's path.
+ipcMain.handle("scanlog:recent", async (_e, n) => {
+  try { return { ok: true, file: scanLog().file, entries: await scanLog().recent(Math.min(Number(n) || 30, 200)) }; }
+  catch (e) { return { ok: false, error: String((e && e.message) || e), entries: [] }; }
+});
 ipcMain.handle("gov:identity", () => { try { return resolveOperator({ cwd: govCwd() }); } catch (_) { return { operator: "unknown", team: "", source: "os" }; } });
 ipcMain.handle("gov:usage:append", (_e, rec) => { try { return appendUsage(govCwd(), redactor.redact(rec || {})); } catch (_) { return false; } });
 ipcMain.handle("gov:usage:report", (_e, opts) => { try { const recs = loadUsage(govCwd(), (opts && opts.since) ? { since: opts.since } : {}); const s = summarize(recs); return { ok: true, summary: s, text: renderReport(s, { project: "Darknode Assistant" }), count: recs.length }; } catch (e) { return { ok: false, error: String((e && e.message) || e) }; } });
@@ -1078,7 +1095,7 @@ async function readTextCapped(res, maxChars) {
 // ---- HTTP request tool (repeater). Runs in main to dodge renderer CSP/CORS. ----
 ipcMain.handle("http:request", async (_e, { method, url, headers, body, timeout }) => {
   const t0 = Date.now();
-  { const g = scope().enforce("http", url); if (!g.allowed) return { ok: false, blocked: true, error: g.reason, ms: 0 }; }
+  { const g = await scope().enforce("http", url); if (!g.allowed) return Object.assign(refusal(g), { ms: 0 }); }
   const ctrl = new AbortController();
   const to = setTimeout(() => ctrl.abort(), timeout || 20000);
   try {
@@ -1125,9 +1142,9 @@ ipcMain.handle("results:reveal", () => shell.openPath(RESULTS_DIR));
 // ---- Built-in TCP port scanner (native, no external tools). Streams hits live. ----
 const scans = new Map();
 ipcMain.handle("scan:cancel", (_e, id) => { const s = scans.get(id); if (s) s.cancelled = true; return true; });
-ipcMain.handle("scan:ports", async (_e, { id, host, ports, timeout, concurrency }) => {
-  const g = scope().enforce("scan", host);
-  if (!g.allowed) { toUi("scan:done", { id, open: 0, cancelled: true, error: g.reason }); return { ok: false, blocked: true, error: g.reason }; }
+ipcMain.handle("scan:ports", async (_e, { id, host, ports, timeout, concurrency, source }) => {
+  const g = await scope().enforce("scan", host, { label: "scan", source: source || "scanner", ports });
+  if (!g.allowed) { const r = refusal(g); toUi("scan:done", { id, open: 0, cancelled: true, error: r.error, steps: r.steps }); return r; }
   const state = { cancelled: false };
   scans.set(id, state);
   const r = await scanPorts(host, ports, {
@@ -1145,9 +1162,56 @@ ipcMain.handle("scan:ports", async (_e, { id, host, ports, timeout, concurrency 
 // Electron binding that forwards hits/progress to the renderer.
 const fuzzes = new Map();
 ipcMain.handle("fuzz:cancel", (_e, id) => { const s = fuzzes.get(id); if (s) s.cancelled = true; return true; });
-ipcMain.handle("fuzz:dirs", async (_e, { id, base, words, concurrency, timeout }) => {
-  const g = scope().enforce("fuzz", base);
-  if (!g.allowed) { toUi("fuzz:done", { id, hits: 0, cancelled: true, error: g.reason }); return { ok: false, blocked: true, error: g.reason }; }
+// Recon playbooks run here and only here: the renderer names a playbook and a target, main
+// validates the target as a bare host, gates it like a port scan, then builds the quoted
+// command (lib/scope/playbooks.js) and streams its output on run:data / run:end.
+ipcMain.handle("playbook:list", () => listPlaybooks());
+ipcMain.handle("playbook:run", async (_e, opts) => {
+  const { id, runId, target, save, source } = opts || {};
+  const rid = String(runId || "");
+  if (!/^[\w-]{1,64}$/.test(rid) || procs.has(rid)) return { ok: false, error: "Bad run id." };
+  const built = await preparePlaybook(id, target, (kind, host, meta) => scope().enforce(kind, host, Object.assign({}, meta, { source: source || "playbooks" })));
+  if (built.refused) return refusal(built.refused);
+  if (!built.ok) return { ok: false, error: built.error };
+  if (isWin) return { ok: false, error: "Playbooks need a Unix shell (Linux or macOS)." };
+  let log = null;
+  if (save) {
+    try {
+      const dir = path.join(os.homedir(), "darknode-results"); fs.mkdirSync(dir, { recursive: true });
+      const d = new Date(), p2 = (n) => String(n).padStart(2, "0");
+      log = path.join(dir, "recon-" + built.id + "-" + d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate()) + "-" + p2(d.getHours()) + p2(d.getMinutes()) + p2(d.getSeconds()) + ".log");
+    } catch (_) { log = null; }
+  }
+  const p = spawn("/bin/sh", ["-c", built.cmd], { cwd: os.homedir() });
+  procs.set(rid, p);
+  const send = (chunk) => { toUi("run:data", { id: rid, chunk }); if (log) { try { fs.appendFileSync(log, chunk); } catch (_) {} } };
+  p.stdout.setEncoding("utf8"); p.stderr.setEncoding("utf8");
+  p.stdout.on("data", send); p.stderr.on("data", send);
+  p.on("close", (code) => { procs.delete(rid); toUi("run:end", { id: rid, code }); });
+  p.on("error", (err) => { send("[error] " + err.message + "\n"); procs.delete(rid); toUi("run:end", { id: rid, code: -1 }); });
+  return { ok: true, host: built.host, log };
+});
+
+// nmap for the Assistant's nmap_scan tool and the scanner's deep scan: fixed safe flags,
+// gated like the port scanner (ownership, not a click), run without a shell.
+ipcMain.handle("nmap:scan", async (_e, opts) => {
+  const built = nmapArgs(opts);
+  if (built.error) return { ok: false, error: built.error };
+  const pi = built.args.indexOf("-p");
+  const g = await scope().enforce("scan", built.host, { label: "nmap", source: (opts && opts.source) || "scanner", ports: pi >= 0 ? built.args[pi + 1] : "" });
+  if (!g.allowed) return refusal(g);
+  return new Promise((resolve) => {
+    execFile("nmap", built.args, { timeout: 300000, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+      const output = String(stdout || "") + (stderr ? "\n" + String(stderr) : "");
+      if (err && !stdout) resolve({ ok: false, error: err.code === "ENOENT" ? "nmap is not installed." : String(err.message || err), output });
+      else resolve({ ok: true, host: built.host, args: built.args, output });
+    });
+  });
+});
+
+ipcMain.handle("fuzz:dirs", async (_e, { id, base, words, concurrency, timeout, source }) => {
+  const g = await scope().enforce("fuzz", base, { label: "fuzz", source: source || "fuzzer" });
+  if (!g.allowed) { const r = refusal(g); toUi("fuzz:done", { id, hits: 0, cancelled: true, error: r.error, steps: r.steps }); return r; }
   const state = { cancelled: false }; fuzzes.set(id, state);
   const r = await fuzzDirs(base, words, {
     timeout, concurrency, signal: state,
@@ -1225,23 +1289,9 @@ ipcMain.handle("whois:query", async (_e, query) => {
 ipcMain.handle("tls:cert", async (_e, { host, port }) => {
   host = (host || "").trim().replace(/^https?:\/\//, "").split("/")[0];
   port = port || 443;
-  { const g = scope().enforce("tls", host); if (!g.allowed) return { ok: false, blocked: true, error: g.reason }; }
-  return new Promise((res) => {
-    let done = false; const finish = (v) => { if (done) return; done = true; res(v); };
-    const s = tls.connect({ host, port, servername: host, rejectUnauthorized: false, timeout: 9000 }, () => {
-      const c = s.getPeerCertificate(false);
-      const flat = (o) => Object.entries(o || {}).map(([k, v]) => k + "=" + v).join(", ");
-      finish({ ok: true, cert: {
-        subject: flat(c.subject), issuer: flat(c.issuer), valid_from: c.valid_from, valid_to: c.valid_to,
-        san: (c.subjectaltname || "").replace(/DNS:/g, ""), fingerprint256: c.fingerprint256, serial: c.serialNumber,
-        bits: c.bits || "", protocol: s.getProtocol(), cipher: (s.getCipher() || {}).name,
-        daysLeft: c.valid_to ? Math.round((new Date(c.valid_to) - Date.now()) / 86400000) : null,
-      } });
-      s.end();
-    });
-    s.on("error", (e) => finish({ ok: false, error: e.message }));
-    s.on("timeout", () => { try { s.destroy(); } catch (_) {} finish({ ok: false, error: "connection timed out" }); });
-  });
+  { const g = await scope().enforce("tls", host); if (!g.allowed) return refusal(g); }
+  // One TLS connection per call (lib/net/cert.js): ordinary web traffic, not gated.
+  return readCert(host, port);
 });
 
 // ---- GitHub integration: clone / status / commit & push ----
@@ -1397,7 +1447,7 @@ ipcMain.handle("git:push", async (_e, { dir, message, token, name, email }) => {
 ipcMain.handle("subdomains:find", async (_e, domain) => {
   domain = (domain || "").trim().replace(/^https?:\/\//, "").split("/")[0].toLowerCase();
   if (!domain) return { ok: false, error: "no domain" };
-  { const g = scope().enforce("subdomains", domain); if (!g.allowed) return { ok: false, blocked: true, error: g.reason }; }
+  { const g = await scope().enforce("subdomains", domain); if (!g.allowed) return refusal(g); }
   const ctrl = new AbortController(); const to = setTimeout(() => ctrl.abort(), 20000);
   try {
     const r = await fetch("https://crt.sh/?q=%25." + encodeURIComponent(domain) + "&output=json", { signal: ctrl.signal, headers: { "User-Agent": "Darknode" } });
