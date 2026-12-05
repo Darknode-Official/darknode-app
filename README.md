@@ -78,18 +78,24 @@ exact about what that means (measured 2026-10-04):
 
 - **Works with no network:** the 73 in-app offline tools (`renderer/webtools-native.js`
   — hashing, encoding, ciphers, generators, net math), file forensics, encode/decode,
-  notes, reference libraries, and any locally-installed CLI tool run from the Tools
-  section. Local AI via **Ollama** runs on-device. There is no sign-in gate, so a
+  notes, reference libraries, and any locally-installed CLI tool run from the Terminal. Local AI via **Ollama** runs on-device. There is no sign-in gate, so a
   network-isolated launch reaches full local capability.
 - **Needs network:** the hosted AI engines (Claude, OpenAI-compatible, the Darknode
   proxy), the update check (GitHub Releases), CVE/threat lookups, live recon that
   contacts real hosts (DNS/WHOIS/TLS/subdomains/scan/fuzz against a remote target),
   and the "Web tools" grid (which opens the darknode.ai catalog in the system browser).
 
-Tool-count note: the app ships **98** native CLI-tool launchers, **73** offline
-in-app tools, and mirrors **843** darknode.ai Toolbox tiles (external links). The
+Tool-count note: the app ships **73** offline in-app tools (the CLI-tool launcher
+was removed 2026-12-04 when the app became defensive-only), and mirrors **843** darknode.ai Toolbox tiles (external links). The
 older "164+ tools" figure is not reproducible against this tree; use the measured
 numbers above.
+
+## Scans need proof of ownership
+
+Port scans, directory fuzzing and recon playbooks run against this machine, its own
+VMs and containers, or a domain you have verified in Settings (a DNS TXT record or a
+`/.well-known/darknode-verify.txt` file). Single passive requests (a TLS certificate,
+one HTTP request, a DNS or WHOIS lookup) stay open. See `docs/SCOPE-ENFORCEMENT.md`.
 
 ## Planning documents
 

@@ -1581,3 +1581,19 @@ code{background:var(--card2);border:1px solid var(--line);border-radius:5px;padd
 .bp-bar>span{display:block;height:100%;width:0;background:var(--acc);animation:bpFill 1.4s cubic-bezier(.4,.8,.3,1) forwards}
 @keyframes bpFill{to{width:100%}}
 @media (prefers-reduced-motion:reduce){.bp-bar>span{animation:none;width:100%}}
+
+/* Proof of ownership: refusal panel + Verified domains steps */
+.own-box{max-width:600px;padding:18px}
+.own-title{margin:0 0 6px;font-size:1.05rem;overflow-wrap:anywhere}
+.own-reason{margin:0 0 10px;font-size:.86rem;overflow-wrap:anywhere}
+.own-lead{margin:0 0 8px;font-size:.82rem}
+.own-steps{margin-top:8px}
+.own-way{border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;margin-bottom:8px}
+.own-h{font-weight:600;font-size:.84rem;margin-bottom:6px}
+.own-h .muted{font-weight:400;font-size:.76rem;margin-left:6px}
+.own-row{display:flex;align-items:center;gap:8px;margin-top:4px}
+.own-k{flex:none;width:58px;font-size:.76rem;color:var(--mut)}
+.own-v{flex:1;min-width:0;font-family:ui-monospace,monospace;font-size:.78rem;overflow-wrap:anywhere;word-break:break-all}
+.own-msg{min-height:1em;margin-top:8px;font-size:.8rem}
+.own-msg.bad{color:var(--bad)}
+.own-btns{margin-top:12px;display:flex;gap:8px;justify-content:flex-end}

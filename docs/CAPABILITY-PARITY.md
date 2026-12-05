@@ -29,7 +29,6 @@ Ground-truth references used:
 | `darknode-web/public/css/styles.css` | "~1130 lines" (brief) | **9,592 lines** | `wc -l public/css/styles.css` |
 | web core stylesheet set | — | styles.css 9,592 + pro-theme.css 14,111 + console.css 236 + buttons.css 25 | `wc -l` |
 | web tool platforms | "192 / 164+" | web `ARCHITECTURE.md` states **192 platforms + 902 Toolbox mini-tools**; not re-counted line-by-line here | web ARCHITECTURE.md |
-| desktop native CLI-tool launchers (`TOOLS`) | — | **98** `{ id: ... }` entries in `renderer/app.js` | `grep -oE '\{ ?id: ?"..."' \| wc -l` |
 | desktop offline native mini-tools (`WT_NATIVE`) | — | **73** across 8 categories | loaded module |
 | desktop web-tool mirror catalog (`WT_MINI`) | "843" (comment) | **843** across 16 categories | loaded module |
 | orphaned `darknode-app/app.js` | documented as unclear | root `app.js` (3,321 lines) is **not referenced by any HTML**; `renderer/index.html` loads `renderer/app.js` (4,055 lines). Root copy is dead code (differs from the live file by 842 changed lines). | `grep app.js renderer/index.html`; `diff` |
@@ -54,20 +53,20 @@ Parity legend: **>** desktop stronger · **=** equal · **<** desktop weaker · 
 |---|---|---|---|---|---|---|---|
 | 1 | Browser tool arsenal / 192 tool platforms | `toolkit.js`, `utils.js` | yes | `flagship` grid → external browser to darknode.ai | Replicated-external | opens website off-app, needs network | **GAP** |
 | 2 | Toolbox mini-tools (902 on web) | `tools-manifest.js`, `tools/*.js` | yes | `tools` In-app utilities + `webtools-native.js` (73 native) + `flagship` mirror (843 as external links) | Local-offline (73) + Replicated-external (rest) | 73 run offline in-app (>); remainder open website (<) | **PARTIAL** |
-| 3 | Native CLI tool catalog | `tools.js` (reference list) | yes (as reference) | `tools` section: 98 launchers via `which`/`tool:install`/`run` into a live terminal | Native | web only lists commands; desktop runs them | **>** |
+| 3 | Native CLI tool catalog | `tools.js` (reference list) | yes (as reference) | removed 2026-12-04 (defensive-only app); installed tools still run from the Terminal | Native | web lists commands; desktop runs typed commands | **=** |
 | 4 | Threat intel + CVE feed + cheat sheets | `cyber.js` | yes | `intel`, `cve` sections; `cve:search` IPC → NVD; `address-intel` via `net:get` | Native | live lookups vs static/page-bound | **>** |
-| 5 | Payload / snippet / reference libraries | `labs.js` | yes | `payloads`, `refs`, `wordlists` sections | Local (in-app data) | equal content, in-app | **=** |
+| 5 | Payload / snippet / reference libraries | `labs.js` | yes | `refs`, `wordlists` sections (payload builders removed 2026-12-04) | Local (in-app data) | equal content, in-app | **=** |
 | 6 | Google Hacking DB scoped to target | `ghdb.js` | yes (in-console) | only via `flagship` → external browser | Replicated-external | not in-console; opens website | **GAP** |
 | 7 | Pivot search Exploit-DB/NVD/KEV/Shodan | `exploitdb.js` | yes | `exploits` section | Native/local | present | **=** (verify depth in DA-002) |
 | 8 | Vulnerable-VM directory | `vms.js` | yes (static directory) | `lab` (Docker-launch DVWA/Juice Shop) + `vms` (QEMU runner, builds Darknode OS) | Native | web is a static list; desktop launches real VMs/containers | **>** |
 | 9 | Private-cloud docker-compose generator | `privatecloud.js` | yes (in-console) | only via `flagship` → external browser | Replicated-external | not in-console; no native generate/execute | **GAP** |
-| 10 | Findings → Markdown report generator | `report.js` | yes | `engagement` writes a Markdown engagement report; `notes` exports findings Markdown; general "Report Generator" web tool only via external grid | Native (engagement/notes) + Replicated-external (general) | engagement/notes native (>); general report external (<) | **PARTIAL** |
+| 10 | Findings → Markdown report generator | `report.js` | yes | `notes` exports findings Markdown; general "Report Generator" web tool only via external grid | Native (notes) + Replicated-external (general) | notes native (>); general report external (<) | **PARTIAL** |
 | 11 | Curated external tool directories | `arsenal.js` | yes | `arsenal`, `training` sections | Local | equal | **=** |
 | 12 | GitHub integration | brief names `github.js` (no such module on web; GitHub appears only inside tool modules) | web: limited | `github` section: native `git:*` + `github:*` IPC (clone/pull/push/branch/PR/issues/gist/comment) | Native | desktop far exceeds web | **>** |
 | 13 | Saved workspace (bookmarks/notes) | `saved.js` (Firestore or localStorage) | yes | `notes` (localStorage per-target), `loot` (`~/darknode-results` files) | Local | present locally; no cross-device sync (see DA-003) | **=** on-device; sync GAP |
 | 14 | Shared recon target store | `target.js` | yes | target bar wired across `recon`/`scanner`/`fuzzer`/`tools` (`targetVal()`, `subTarget()`) | Local | equal | **=** |
 | 15 | Guided tour | `tour.js` | yes | partial (3 references in `renderer/app.js`; no full spotlight walkthrough reproduced) | partial | weaker/unconfirmed | **PARTIAL** |
-| 16 | Command palette | in `auth.js` (Ctrl-K) | yes | `openPalette()` Ctrl/Cmd+K with fuzzy match over sections + playbooks + tools | Native | equal+ | **=** / **>** |
+| 16 | Command palette | in `auth.js` (Ctrl-K) | yes | `openPalette()` Ctrl/Cmd+K with fuzzy match over sections + playbooks | Native | equal+ | **=** / **>** |
 | 17 | Announcements | in `auth.js` | yes | partial (2 references; no announcement feed reproduced) | partial | weaker/unconfirmed | **PARTIAL** |
 | 18 | Docs hub | `docs.js` | yes | `docs` section (native) + "Docs" web tool via external grid | Native/local | present | **=** |
 | 19 | Per-OS install command reference | `downloads.js` | yes | `update` section + flagship "Darknode OS"/"Download Guide" external links | Local/external | present | **=** |

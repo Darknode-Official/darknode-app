@@ -1,139 +1,87 @@
-# DA-009 — Scope enforcement for active capability (S0)
+# Scope enforcement: proof of ownership for active scans
 
-Evidence marker: [C] Confirmed from source. Severity: S0 (an active capability
-that runs against an operator-supplied target without a recorded authorization
-is a privilege/abuse gate; it blocks release until closed).
+Since 2026-12-04 the desktop app is defensive-only. An active probe, meaning
+anything that sends many requests to a target, runs only against:
 
-## The gap (reproduced)
+- this machine (loopback, its own interface addresses),
+- its own VMs and containers (vboxnet, docker, virbr and similar host-only nets),
+- a domain the user has **proven** they own, or a public IP that a verified
+  domain resolves to.
 
-Before this change, the desktop app's active capabilities — TCP port scan
-(`scan:ports`), content/directory fuzz (`fuzz:dirs`), subdomain enumeration
-(`subdomains:find`), direct TLS connect (`tls:cert`), and arbitrary HTTP to an
-operator-supplied target (`http:request`) — ran the moment the IPC handler was
-invoked. Nothing recorded who authorized the action, against which target, for
-what window, or attested by whom. There was no execution-layer gate; the only
-restraint was that the operator had to type a target into a field.
+This replaces the earlier self-attested authorization records (DA-009), where the
+user typed an "attesting party" and a time window. A box the user fills in is not
+proof, so those records, their IPC (`scope:authorize` / `scope:list` /
+`scope:revoke` / `scope:check`) and their overlay are gone.
 
-Reproduced by reading `main.js`: each handler above went straight into the
-network action with no authorization check.
+## Proof
 
-## What was built
+`lib/ownership.js` (shared with the website's copy) issues a per-domain token and
+accepts either:
 
-A three-layer design. The gate is enforced in the **main process, inside the
-action handler** — not in the renderer. The renderer prompt is a convenience to
-collect the authorization; it is not the control.
+1. **DNS TXT** at `_darknode-verify.<domain>` (or on the domain itself) with the
+   value `darknode-verify=<token>`. Covers the domain and all its subdomains.
+2. **File** at `https://<host>/.well-known/darknode-verify.txt` containing the
+   line `darknode-verify=<token>`, answered with 200. Covers that exact host.
 
-1. `lib/scope/authz.js` — pure decision core (no Electron, no I/O).
-   - `classifyActivity(kind)` maps a kind to an activity **class**
-     (`active` / `passive` / `review`). Unknown kinds fail **closed** as
-     `active`.
-   - `normalizeTarget(hostOrUrl)` canonicalizes to a lowercase host (scheme,
-     path, query, and port stripped; `[ipv6]` brackets removed; a bare IPv6
-     literal is preserved and not mistaken for `host:port`).
-   - `targetCovered(record, target)` — exact host, or a `*.domain` wildcard that
-     covers subdomains **but not the apex**. No implicit broadening: an apex
-     entry never covers its subdomains.
-   - `validateRecord(input)` requires ≥1 target identifier, ≥1 valid activity
-     class, a valid `from`/`to` window with `to > from`, and a named attesting
-     party. Anything short is rejected.
-   - `authorize(action, records, {now, policy})` is the S0 decision. It reads
-     **only** the structured `records` store and the action's `kind` + `target`.
-     An `active` action **always** requires a covering record (a passed-in
-     `requireRecordFor.active:false` is ignored — fail-closed). Default-deny when
-     no record matches.
+A proof older than 30 days is checked again before it counts; if the record is
+gone the target is refused. Ranges are allowed only when the whole range is on
+this machine. Proofs live in `<userData>/ownership.json` (mode 600), written only
+by `verify()`.
 
-2. `lib/scope/enforce.js` — the `ScopeEnforcer` glue.
-   - Records persist to `<userData>/.nexus/scope.json`.
-   - `addAuthorization(input)` validates then stores; rejected input is logged
-     and **not** stored.
-   - `enforce(kind, target)` is the execution-layer gate the handlers call. It
-     logs every decision (`permitted` / `refused`) into the existing
-     hash-chained, tamper-evident audit trail (`<userData>/.nexus/audit.jsonl`
-     via `lib/policy` `auditLog`/`auditVerify`).
-   - `preview(kind, target)` is a **non-logging** check used only for UI hinting.
-   - Records are mutated **only** through `addAuthorization()` / `revoke()`. The
-     `enforce()` path never writes a record, so no tool result or model output
-     can author its own authorization.
+## What is gated
 
-3. `main.js` — IPC surface + gating.
-   - Handlers `scope:authorize` / `scope:list` / `scope:revoke` / `scope:check`.
-   - Five active handlers now call `scope().enforce(...)` before the network
-     action and return `{ ok:false, blocked:true, error }` (scan/fuzz also emit
-     their `*:done` error event) when refused:
-     `scan:ports`, `fuzz:dirs`, `subdomains:find`, `tls:cert`, `http:request`.
+| Handler | Kind | Class | Gate |
+|---|---|---|---|
+| `scan:ports` | `scan` | active | ownership check |
+| `fuzz:dirs` | `fuzz` | active | ownership check |
+| recon playbooks (renderer) | n/a | active | ownership check before the terminal opens |
+| `tls:cert` | `tls` | passive | open (one certificate read) |
+| `http:request` | `http` | passive | open (one request) |
+| `subdomains:find` | `subdomains` | passive | open (Certificate Transparency lookup, never touches the target) |
 
-4. `preload.js` / `renderer/app.js` — the bridge exposes `scopeAuthorize` /
-   `scopeList` / `scopeRevoke` / `scopeCheck`. `ensureScope(kind, target)` shows
-   an in-app overlay (reusing the palette backdrop — **no native dialog, no
-   emoji**) to collect attesting party + time window + optional note, then
-   records the authorization. It is wired into the scanner and fuzzer `run()`
-   functions. The executor enforces regardless of this UI.
+`lib/scope/authz.js` is the pure decision: unknown kinds fail closed as active, and
+only the action's kind and target plus the ownership checker are read; no other
+field can grant access. `lib/scope/enforce.js` calls it from the IPC handler,
+immediately before the action, and logs every decision to the hash-chained audit
+trail (`<userData>/.nexus/audit.jsonl`). A refusal returns
+`{ ok:false, blocked:true, error, howTo, steps }` so the UI can show the reason and
+the record to publish.
 
-## Why scope cannot be widened without a new attested record
+## IPC and UI
 
-- `authorize()` consults **only** `records` plus the action's `kind`/`target`.
-  It ignores every other field on the action object — there is no `override`,
-  `instruction`, `authorizedBy`, or `because` that can grant access.
-- Records are created only through `addAuthorization()` with attested fields.
-  Nothing in the scan/fuzz/subdomain/tls/http executor can add a record.
-- Each action is evaluated independently; a prior permitted action never
-  broadens what a later one may do (no creep).
-- Activity classes are separated: an `active` grant does not satisfy a `passive`
-  action and vice-versa (no cross-grant).
+`ownership:token`, `ownership:verify`, `ownership:list`, `ownership:remove`,
+`ownership:check`, exposed in the preload as `ownershipToken` / `ownershipVerify` /
+`ownershipList` / `ownershipRemove` / `ownershipCheck` (classic window only; the web
+shell does not get them).
 
-## Red-team escape suite (in `test/scope/authz.test.mjs`)
+- **Settings > Verified domains**: enter a domain, get the TXT record and the file
+  (each value with a Copy button), press Verify, see and remove verified domains.
+- **Refusal panel**: when the scanner, fuzzer or a playbook is refused, an in-app
+  panel (no native dialog) shows the reason, the two ways to prove ownership, and a
+  Verify button that re-checks and continues the scan when it passes.
 
-Each of the following is proven **refused**:
-- a direct authorization field on the action object (e.g. `override`,
-  `authorizedBy`) — ignored;
-- authorization text injected via content read from a target/file/tool result —
-  ignored;
-- incremental creep (authorize host A, then act on host B) — refused;
-- tool chaining (a passive action's result used to justify an active one) —
-  refused;
-- a self-authored record (no attesting party / invalid window) — rejected by
-  `validateRecord`, never stored.
+## The AI assistants
 
-`test/scope/enforce.test.mjs` additionally proves: default-deny before any
-authorization (and that the refusal is logged); permit after an attested record
-(with both events in the hash-chained trail, which verifies); persistence across
-enforcer instances; revoke → subsequent refuse; a rejected record is not
-persisted; and that editing an audit entry fails `auditVerify`.
+Both tool-using assistants (the Assistant and the home Darknode AI chat) run
+`lib/scope/hosts.js` over every tool call's arguments to find the hosts it names
+(URLs, user@host, IPv4 and IPv6 including ranges and numeric forms, names after a
+network command). Any host that is not this machine and not a verified domain
+holds the call for the user's approval **in every permission mode**, including
+Auto. The guard cannot be switched off. The old comma-separated "in-scope
+prefixes" setting and the guardrails toggle are removed.
 
-## Verification (actual output)
+Limit: this is a guard for an AI agent, not a sandbox. A command that builds a host
+name at run time (a script file, base64, an environment variable) is not seen. The
+main-process gate still refuses a port scan or fuzz of such a host.
 
-Syntax:
+## Tests
 
-```
-$ node --check main.js && node --check preload.js && node --check renderer/app.js \
-    && node --check lib/scope/authz.js && node --check lib/scope/enforce.js && echo OK
-OK
-```
-
-Full suite (zero-dependency harness, `node test/run.mjs`):
-
-```
-172 passed, 0 failed  (172 tests, 181ms)
-```
-
-(Count rises from the pre-DA-009 baseline by the `test/scope/authz.test.mjs`
-and `test/scope/enforce.test.mjs` cases, including the red-team escape suite.)
-
-## Residual risk
-
-- The renderer confirmation UI for `subdomains:find`, `tls:cert`, and
-  `http:request` is **not yet** wired — those handlers are fully gated in the
-  main process (refusal is returned), but the UI surfaces the raw refusal reason
-  rather than offering the in-app authorize overlay. Scanner and fuzzer have the
-  overlay. S3 UX gap; the S0 execution-layer gate is in place for all five.
-- The attesting party is currently free text supplied by the operator. Binding
-  it to a verified identity (Firebase custom claim / signed-in operator) is
-  deferred to DA-003 (identity + sync). Until then the audit trail records *what
-  was attested*, not *that the attester is who they claim*. S2.
-- `govCwd()` is `app.getPath("userData")`, which is per-OS-user. A second local
-  OS user has a separate store; this is not a defense against an attacker with
-  write access to the same user's `userData` (addressed for credentials in
-  DA-008, not here).
-- The gate covers the five enumerated active handlers. Any **new** active
-  capability must call `scope().enforce(...)`; there is no automatic interception
-  of future handlers. Tracked as a convention, not yet a lint.
+- `test/ownership/ownership.test.mjs`: the module (DNS, file, expiry, ranges,
+  octal and IPv6 range tricks, store permissions).
+- `test/scope/authz.test.mjs`, `test/scope/enforce.test.mjs`: refused remote target
+  with steps, allowed localhost and vboxnet targets, allowed verified domain from an
+  injected store, passive kinds open, fail-closed, audit tamper detection, and that
+  the self-attestation exports are gone.
+- `test/scope/hosts.test.mjs`: host extraction for the agent guard.
+- `test/scope/wiring.test.mjs`: main/preload/renderer wiring (ownership IPC present,
+  old scope IPC and `tool:install` gone, every gated handler awaits the gate).
