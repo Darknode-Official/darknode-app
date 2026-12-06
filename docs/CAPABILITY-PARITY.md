@@ -20,7 +20,7 @@ Ground-truth references used:
   - Renderer bridge: `darknode-app/preload.js` — the `window.darknode` surface (114 lines).
   - Renderer views: `darknode-app/renderer/app.js` — 34 section handlers in the `sections` object; 33 sidebar nav items in `renderer/index.html`.
   - Offline tool engine: `darknode-app/renderer/webtools-native.js` — 73 tools across 8 categories (counted by loading the module).
-  - Web-tool mirror catalog: `darknode-app/renderer/webtools-catalog.js` — 802 mini-tool ids across 16 categories (counted by loading the module; the offensive entries were dropped 2026-12-04).
+  - Web-tool mirror catalog: `darknode-app/renderer/webtools-catalog.js` — 277 mini-tool ids across 10 categories (counted by loading the module; the offensive entries were dropped 2026-12-04 and tiles the site no longer has were removed 2026-12-05).
 
 ### Measured counts (corrections to stale figures)
 
@@ -30,7 +30,7 @@ Ground-truth references used:
 | web core stylesheet set | — | styles.css 9,592 + pro-theme.css 14,111 + console.css 236 + buttons.css 25 | `wc -l` |
 | web tool platforms | "192 / 164+" | web `ARCHITECTURE.md` states **192 platforms + 902 Toolbox mini-tools**; not re-counted line-by-line here | web ARCHITECTURE.md |
 | desktop offline native mini-tools (`WT_NATIVE`) | — | **73** across 8 categories | loaded module |
-| desktop web-tool mirror catalog (`WT_MINI`) | "843" (comment) | **802** across 16 categories | loaded module |
+| desktop web-tool mirror catalog (`WT_MINI`) | "843" (comment), then 802 | **277** across 10 categories | loaded module |
 | orphaned `darknode-app/app.js` | documented as unclear | root `app.js` (3,321 lines) is **not referenced by any HTML**; `renderer/index.html` loads `renderer/app.js` (4,055 lines). Root copy is dead code (differs from the live file by 842 changed lines). | `grep app.js renderer/index.html`; `diff` |
 
 Prohibited-phrase note: this document states what was measured. It does not assert "production ready", "fully hardened", "pixel-identical", or "bug free".
@@ -52,7 +52,7 @@ Parity legend: **>** desktop stronger · **=** equal · **<** desktop weaker · 
 | # | Capability | Web module(s) | Web | Desktop surface | Mode | Quality vs web | Parity |
 |---|---|---|---|---|---|---|---|
 | 1 | Browser tool arsenal / 192 tool platforms | `toolkit.js`, `utils.js` | yes | `flagship` grid → external browser to darknode.ai | Replicated-external | opens website off-app, needs network | **GAP** |
-| 2 | Toolbox mini-tools (902 on web) | `tools-manifest.js`, `tools/*.js` | yes | `tools` In-app utilities + `webtools-native.js` (73 native) + `flagship` mirror (802 as external links) | Local-offline (73) + Replicated-external (rest) | 73 run offline in-app (>); remainder open website (<) | **PARTIAL** |
+| 2 | Toolbox mini-tools (902 on web) | `tools-manifest.js`, `tools/*.js` | yes | `tools` In-app utilities + `webtools-native.js` (73 native) + `flagship` mirror (277 as external links) | Local-offline (73) + Replicated-external (rest) | 73 run offline in-app (>); remainder open website (<) | **PARTIAL** |
 | 4 | Threat intel + CVE feed + cheat sheets | `cyber.js` | yes | `intel`, `cve` sections; `cve:search` IPC → NVD; `address-intel` via `net:get` | Native | live lookups vs static/page-bound | **>** |
 | 5 | Snippet / reference libraries | `labs.js` | yes | `refs`, `wordlists` sections | Local (in-app data) | equal content, in-app | **=** |
 | 6 | (removed: search-engine attack queries) | — | removed from the web (defensive-only) | — | — | on neither side | **n/a** |
@@ -89,12 +89,12 @@ The dominant finding: the desktop's `flagship` "Web tools" grid is **not** a nat
 
 ## What DA-001 establishes for later items
 
-- **DA-002 (native execution advantage):** close GAP rows by reimplementing the in-console web capabilities (private-cloud compose generate+execute and the general report generator) as native or genuinely in-app surfaces, each backed by a test on the native path. The 802-tile external grid should be reduced in favor of in-app rendering.
+- **DA-002 (native execution advantage):** close GAP rows by reimplementing the in-console web capabilities (private-cloud compose generate+execute and the general report generator) as native or genuinely in-app surfaces, each backed by a test on the native path. The 277-tile external grid should be reduced in favor of in-app rendering.
 - **DA-003 (accounts/sync):** row 22 is the account/sync/admin gap; close without importing web's hard-coded-owner defect, and keep all local tool use working offline.
 - **DA-011 (god files):** the orphaned root `app.js` (dead code) must be removed/resolved; `renderer/app.js` (4,055 lines) and `main.js` (1,252 lines) are the two god files to decompose.
 
 ## Residual risk / not verified
 
-- Web's "902 Toolbox mini-tools" was taken from `darknode-web/ARCHITECTURE.md`, not re-counted tool-by-tool in this item; the desktop mirror catalog measured 802 (843 before the offensive entries were dropped), so the desktop grid is behind the web figure by ~100 and warrants a precise recount in DA-002/DA-015.
+- Web's "902 Toolbox mini-tools" was taken from `darknode-web/ARCHITECTURE.md`, not re-counted tool-by-tool in this item; the desktop mirror catalog measured 277 (843 before the offensive entries were dropped 2026-12-04, 802 before tiles the site no longer has were removed 2026-12-05). It keeps only tiles that still open on darknode.ai (checked by test/scope/web-links.test.mjs), so it is smaller than the web Toolbox and warrants a precise recount in DA-002/DA-015.
 - Rows 15 (tour) and 17 (announcements) are marked PARTIAL from reference counts, not from exercising the feature; they need functional reproduction in their owning items.
 - The brief's capability enumeration names a `github.js` web module that does not exist; GitHub functionality on web lives inside individual tool modules. Recorded as a brief/reality discrepancy, not a defect.

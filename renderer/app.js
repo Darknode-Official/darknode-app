@@ -742,12 +742,12 @@ const ARSENAL_APP = {
 };
 const TRAINING_APP = {
   "Learning & practice": [
-    ["Hack The Box", "https://www.hackthebox.com/", "Hands-on machines and labs, beginner to elite"],
+    ["KC7", "https://kc7cyber.com/", "Free investigation game: hunt through a company's logs with KQL"],
     ["TryHackMe", "https://tryhackme.com/", "Guided rooms and paths for all levels"],
     ["PortSwigger Academy", "https://portswigger.net/web-security", "Free web-security labs from the Burp Suite team"],
     ["Cisco CyberOps Associate", "https://www.netacad.com/courses/cyberops-associate", "Free SOC analyst course from Cisco Networking Academy"],
-    ["VulnHub", "https://www.vulnhub.com/", "Downloadable vulnerable VMs to practice on"],
-    ["OverTheWire", "https://overthewire.org/wargames/", "Classic wargames — start with Bandit"],
+    ["Security Blue Team", "https://www.securityblue.team/", "Defensive training courses and the BTL1 certification"],
+    ["Microsoft Learn: SC-200", "https://learn.microsoft.com/en-us/training/courses/sc-200t00", "Free Security Operations Analyst path: Sentinel, Defender and KQL"],
     ["Splunk free courses", "https://www.splunk.com/en_us/training/free-courses/overview.html", "Free courses on searching logs and building detections"],
   ],
   "CTF": [
