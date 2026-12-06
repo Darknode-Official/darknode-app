@@ -26,6 +26,7 @@ const { readCert } = require("./lib/net/cert");
 const { ScopeEnforcer } = require("./lib/scope/enforce");
 const { createScanLog } = require("./lib/scope/scanlog");
 const { createOwnership, instructions: ownershipSteps } = require("./lib/ownership");
+const { activeProbe } = require("./lib/scope/cmdgate");
 const { listPlaybooks, preparePlaybook, nmapArgs } = require("./lib/scope/playbooks");
 const redactor = require("./lib/secret/redact");
 const { createVault, electronBackend } = require("./lib/secret/vault");
@@ -526,19 +527,6 @@ ipcMain.handle("net:get", async (_e, opts) => {
   } catch (e) { return { ok: false, status: 0, error: e.name === "AbortError" ? "timed out" : e.message }; }
 });
 
-// Stream a shell command's output to the renderer.
-ipcMain.handle("run", (_e, { id, cmd, cwd }) => {
-  const p = isWin ? spawn("cmd.exe", ["/c", cmd], { cwd: cwd || os.homedir() })
-                  : spawn("/bin/sh", ["-c", cmd], { cwd: cwd || os.homedir() });
-  procs.set(id, p);
-  const send = (chunk) => toUi("run:data", { id, chunk });
-  p.stdout.setEncoding("utf8"); p.stderr.setEncoding("utf8"); // decode across pipe-chunk boundaries so multibyte UTF-8 isn't split into U+FFFD
-  p.stdout.on("data", send);
-  p.stderr.on("data", send);
-  p.on("close", (code) => { procs.delete(id); toUi("run:end", { id, code }); });
-  p.on("error", (err) => { send("[error] " + err.message + "\n"); procs.delete(id); toUi("run:end", { id, code: -1 }); });
-  return true;
-});
 ipcMain.handle("kill", (_e, id) => { const p = procs.get(id); if (p) { try { p.kill(); } catch (_) {} } return true; });
 
 // ---- Agent: blocking command runner. Captures output + exit code (for the AI agent loop). ----
@@ -548,7 +536,14 @@ ipcMain.handle("kill", (_e, id) => { const p = procs.get(id); if (p) { try { p.k
 // password prompts (typed from the operator-configured `autopass`). Password input is not
 // echoed by the tty, so it never lands in the captured output. Falls back to a plain pipe
 // if node-pty is unavailable.
-ipcMain.handle("agent:exec", (_e, { command, cwd, timeout, autopass }) => new Promise((res) => {
+// The scan gate runs here, in the main process, before anything is spawned, so it holds
+// whatever the renderer does (see gateAgentCommand below).
+ipcMain.handle("agent:exec", async (_e, args) => {
+  const a = args || {};
+  const refused = await gateAgentCommand(a.command);
+  return refused || agentExecRun(a);
+});
+const agentExecRun = ({ command, cwd, timeout, autopass }) => new Promise((res) => {
   _agentExec++;
   const workdir = cwd || os.homedir();
   const cap = 50000;
@@ -594,7 +589,7 @@ ipcMain.handle("agent:exec", (_e, { command, cwd, timeout, autopass }) => new Pr
   p.on("close", (code) => { let c = out; if (autopass) c = c.split(autopass).join("***"); c = redactor.redactString(c); finish({ ok: true, code, killed, output: c.length > cap ? c.slice(0, cap) + "\n...[truncated]" : (c || "(no output)") }); });
   p.on("error", (err) => finish({ ok: false, error: err.message }));
   to = setTimeout(() => { killed = true; try { p.kill("SIGKILL"); } catch (_) {} }, timeout || 60000);
-}));
+});
 
 // ---- Auto-configure a tool: install on first use, streaming progress. ----
 // Privileged installs go through pkexec (graphical prompt); no password stored.
@@ -845,6 +840,27 @@ const scope = () => _scope || (_scope = new ScopeEnforcer(govCwd(), { ownership:
 // A refusal as the renderer shows it: the reason plus the steps to prove ownership.
 const refusal = (g) => ({ ok: false, blocked: true, error: g.reason, howTo: g.howTo, steps: ownershipSteps(g.howTo) });
 const ownArg = (v) => String(v == null ? "" : v).trim().slice(0, 300);
+// The Assistant's shell commands (agent:exec) get the same gate as the app's own scanner.
+// A command that runs a scanning or brute-force tool (lib/scope/cmdgate.js) runs only when
+// every host it names is this machine or a verified domain, and is refused when it names
+// none (a target list file or a variable cannot be checked). Each decision is logged like
+// a scanner run. Other commands go through, and the renderer still asks before any call
+// that names a host nobody proved they own.
+async function gateAgentCommand(command) {
+  const probe = activeProbe(command);
+  if (!probe) return null;
+  const meta = { label: probe.tool, source: "assistant" };
+  if (!probe.hosts.length) {
+    await scope().enforce("scan", "", meta);
+    return { ok: false, blocked: true, error: probe.tool + " runs only with its target written in the command, so ownership can be checked. A target list file or a variable cannot be checked." };
+  }
+  if (probe.hosts.length > 24) return { ok: false, blocked: true, error: "Too many targets in one command. Name at most 24." };
+  for (const h of probe.hosts) {
+    const g = await scope().enforce("scan", h, meta);
+    if (!g.allowed) return refusal(g);
+  }
+  return null;
+}
 
 // DA-008: OS-keychain-backed credential vault. Values are encrypted with the
 // current OS user's safeStorage key (macOS Keychain / Windows DPAPI / Linux

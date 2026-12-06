@@ -67,7 +67,6 @@ if (SHELL === "web") {
 } else if (isTopFrame() && location.protocol === "file:") {
 contextBridge.exposeInMainWorld("darknode", {
   sysinfo: () => ipcRenderer.invoke("sysinfo"),
-  run: (id, cmd, cwd) => ipcRenderer.invoke("run", { id, cmd, cwd }),
   kill: (id) => ipcRenderer.invoke("kill", id),
   which: (name) => ipcRenderer.invoke("which", name),
   agentExec: (command, cwd, timeout, autopass) => ipcRenderer.invoke("agent:exec", { command, cwd, timeout, autopass }),
