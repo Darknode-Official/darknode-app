@@ -161,6 +161,46 @@ group("ownership", () => {
     assert.equal(r.domain, "example.com");
   });
 
+  test("a proof written into the store by hand is not trusted: it is checked live", async () => {
+    const store = O.memoryStore({ tokens: { "example.com": "a1b2c3" }, verified: { "example.com": { method: "dns", at: clock } } });
+    const dns = {};
+    const own = O.createOwnership({ store, interfaces: IFS, now: () => clock, random: () => "a1b2c3",
+      resolveTxt: async (n) => { if (!dns[n]) throw new Error("ENODATA"); return dns[n]; }, fetchText: async () => ({ status: 404, body: "" }) });
+    assert.equal((await own.check("example.com")).allow, false);
+    assert.equal((await own.check("shop.example.com")).allow, false);
+    dns["_darknode-verify.example.com"] = [["darknode-verify=a1b2c3"]];
+    assert.equal((await own.check("shop.example.com")).allow, true);
+  });
+
+  test("a removed record stops scans once the live answer expires, not after 30 days", async () => {
+    const dns = { "_darknode-verify.example.com": [["darknode-verify=a1b2c3"]] };
+    const own = make(dns);
+    await own.verify("example.com");
+    assert.equal((await own.check("example.com")).allow, true);
+    delete dns["_darknode-verify.example.com"];
+    clock += O.LIVE_MS + 1;
+    assert.equal((await own.check("example.com")).allow, false);
+  });
+
+  test("one live answer is reused for a while, so a command with many targets looks once", async () => {
+    let lookups = 0;
+    const own = O.createOwnership({ interfaces: IFS, now: () => clock, random: () => "a1b2c3",
+      resolveTxt: async (n) => { lookups++; if (n === "_darknode-verify.example.com") return [["darknode-verify=a1b2c3"]]; throw new Error("ENODATA"); },
+      fetchText: async () => ({ status: 404, body: "" }) });
+    await own.verify("example.com");
+    lookups = 0;
+    for (const h of ["a.example.com", "b.example.com", "example.com"]) assert.equal((await own.check(h)).allow, true);
+    assert.equal(lookups, 1);
+  });
+
+  test("a file proof on a parent does not cover its subdomains, even live", async () => {
+    const url = "https://example.com/.well-known/darknode-verify.txt";
+    const own = make({}, { [url]: { status: 200, body: "darknode-verify=a1b2c3" } });
+    assert.equal((await own.verify("example.com")).method, "file");
+    assert.equal((await own.check("example.com")).allow, true);
+    assert.equal((await own.check("shop.example.com")).allow, false);
+  });
+
   test("tokens are stable per domain and removable", async () => {
     const own = make();
     assert.equal(own.tokenFor("Example.com").token, own.tokenFor("example.com").token);

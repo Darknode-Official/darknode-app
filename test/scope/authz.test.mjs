@@ -12,12 +12,13 @@ const IFS = {
   vboxnet0: [{ address: "192.168.56.1", netmask: "255.255.255.0", family: "IPv4" }],
 };
 // An ownership checker with no network: `verified` pre-loads the store (as if the
-// user had proven those domains earlier), DNS/HTTP stubs prove nothing new.
+// user had proven those domains earlier). The proof is looked up live before every scan,
+// so the DNS stub publishes it for those domains only; HTTP proves nothing.
 function own(verified = {}) {
-  const store = O.memoryStore({ tokens: {}, verified });
+  const store = O.memoryStore({ tokens: Object.fromEntries(Object.keys(verified).map((d) => [d, "tok"])), verified });
   return O.createOwnership({
     store, interfaces: IFS, now: () => Date.now(), random: () => "tok",
-    resolveTxt: async () => { throw new Error("ENODATA"); }, fetchText: async () => ({ status: 404, body: "" }),
+    resolveTxt: async (n) => { const d = n.replace(/^_darknode-verify\./, ""); if (verified[d] && n !== d) return [["darknode-verify=tok"]]; throw new Error("ENODATA"); }, fetchText: async () => ({ status: 404, body: "" }),
   });
 }
 const fresh = () => ({ method: "dns", at: Date.now() });

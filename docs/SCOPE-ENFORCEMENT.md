@@ -31,10 +31,12 @@ accepts either:
 2. **File** at `https://<host>/.well-known/darknode-verify.txt` containing the
    line `darknode-verify=<token>`, answered with 200. Covers that exact host.
 
-A proof older than 30 days is checked again before it counts; if the record is
-gone the target is refused. Ranges are allowed only when the whole range is on
-this machine. Proofs live in `<userData>/ownership.json` (mode 600), written only
-by `verify()`.
+The proof is looked up again (the DNS record or the file) before every scan; one
+live answer is reused for 10 minutes in the running app. If the record is gone the
+target is refused. `<userData>/ownership.json` (mode 600, written only by
+`verify()`) only lists the domains you verified and their tokens. It is not proof,
+so editing it grants nothing. Ranges are allowed only when the whole range is on
+this machine.
 
 ## What is gated
 
