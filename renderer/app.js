@@ -688,12 +688,12 @@ const CLOUD_CMDS = {
   ],
 };
 const CLOUD_META = [
-  ["AWS IMDSv1 — list", "curl http://169.254.169.254/latest/meta-data/"],
-  ["AWS IMDSv1 — IAM creds", "curl http://169.254.169.254/latest/meta-data/iam/security-credentials/"],
-  ["AWS IMDSv2 — get token", "TOKEN=$(curl -sX PUT 'http://169.254.169.254/latest/api/token' -H 'X-aws-ec2-metadata-token-ttl-seconds: 21600')"],
-  ["GCP metadata token", "curl -H 'Metadata-Flavor: Google' 'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token'"],
-  ["Azure IMDS", "curl -H Metadata:true 'http://169.254.169.254/metadata/instance?api-version=2021-02-01'"],
-  ["DigitalOcean", "curl http://169.254.169.254/metadata/v1/"],
+  ["AWS: instances that still allow IMDSv1 (HttpTokens optional)", "aws ec2 describe-instances --query \"Reservations[].Instances[].[InstanceId,MetadataOptions.HttpTokens,MetadataOptions.HttpPutResponseHopLimit]\" --output table"],
+  ["AWS: require IMDSv2 on an instance", "aws ec2 modify-instance-metadata-options --instance-id <instance-id> --http-tokens required --http-put-response-hop-limit 1"],
+  ["AWS: require IMDSv2 for new instances in a region", "aws ec2 modify-instance-metadata-defaults --region <region> --http-tokens required --http-put-response-hop-limit 2"],
+  ["AWS: GuardDuty alerts for instance credentials used outside AWS", "aws guardduty list-findings --detector-id <detector-id> --finding-criteria '{\"Criterion\":{\"type\":{\"Eq\":[\"UnauthorizedAccess:IAMUser/InstanceCredentialExfiltration.OutsideAWS\"]}}}'"],
+  ["GCP: instances that carry a service account", "gcloud compute instances list --format=\"table(name,zone.basename(),serviceAccounts[].email)\""],
+  ["Azure: VMs with a managed identity", "az vm list --query \"[].{name:name, identity:identity.type}\" -o table"],
 ];
 const CLOUD_CLIS = [["aws", "AWS CLI"], ["gcloud", "Google Cloud SDK"], ["az", "Azure CLI"], ["kubectl", "Kubernetes"]];
 
@@ -1887,7 +1887,7 @@ ${ollamaLine}`;
         <div id="cloudsub" style="margin-bottom:10px"></div>
         <div id="cloudcmds"></div>
       </div>
-      <div class="card" style="max-width:960px"><div class="lbl">Cloud metadata / SSRF endpoints</div>${CLOUD_META.map(([l, c]) => `<div class="cs-line"><div class="cs-label">${esc(l)}</div><div class="cs-cmd"><code>${esc(c)}</code><button class="cs-copy" data-cp="${esc(c)}">copy</button></div></div>`).join("")}</div>`;
+      <div class="card" style="max-width:960px"><div class="lbl">Instance metadata hardening</div>${CLOUD_META.map(([l, c]) => `<div class="cs-line"><div class="cs-label">${esc(l)}</div><div class="cs-cmd"><code>${esc(c)}</code><button class="cs-copy" data-cp="${esc(c)}">copy</button></div></div>`).join("")}</div>`;
     // detect CLIs
     Promise.all(CLOUD_CLIS.map(([bin]) => S.which(bin))).then((res) => {
       const host = $("#cloudclis", el); if (!host) return;

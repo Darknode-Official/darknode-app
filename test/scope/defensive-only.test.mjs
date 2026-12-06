@@ -45,6 +45,10 @@ const ALLOW = [
   { file: "renderer/app.js", phrase: "Basic Pentesting 1", why: "practice-VM name in the vulnerable-VM directory" },
   { file: "renderer/app.js", phrase: "basic-pentesting-1", why: "that practice VM's URL" },
   { file: "lib/scope/hosts.js", phrase: "sqlmap hydra medusa", why: "the AI host guard names network commands so it can catch the host they target and hold the call" },
+  { file: "lib/scope/cmdgate.js", phrase: '"sqlmap", "commix", "xsstrike"', why: "the AI command gate names active scanners so it can find the host they target and hold the call" },
+  { file: "lib/scope/cmdgate.js", phrase: '"ncrack", "patator", "crackmapexec", "netexec", "nxc", "kerbrute"', why: "the same list: password guessers the command gate holds until the target is proven" },
+  { file: "lib/scope/cmdgate.js", phrase: "netexec and", why: "a comment in the command gate naming the tool whose protocol words are not hosts" },
+  { file: "test/scope/cmdgate.test.mjs", phrase: null, why: "feeds scanner and password-guesser command lines to the command gate to check that it holds them" },
   { file: "test/scope/wiring.test.mjs", phrase: null, why: "asserts that attack tool names are absent from the Assistant (lists them as negative checks)" },
 ];
 
