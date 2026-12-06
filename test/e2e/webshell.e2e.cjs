@@ -134,8 +134,8 @@ async function run(w) {
   if (nw) {
     const nev = (js) => nw.webContents.executeJavaScript(js, true);
     await until(() => nev("!!document.querySelector('.nav-item.active, .nav-item.on, .nav-item[aria-current]')"), 10000);
-    const st = JSON.parse(await nev("JSON.stringify({ run: typeof (window.darknode && window.darknode.run), boot: !!document.getElementById('bootscreen'), sec: (document.querySelector('.nav-item.active, .nav-item.on, .nav-item[aria-current]') || {}).dataset?.sec || '' })"));
-    check("native window has the full native bridge, no splash, on Terminal", st.run === "function" && !st.boot && st.sec === "runner", JSON.stringify(st));
+    const st = JSON.parse(await nev("JSON.stringify({ exec: typeof (window.darknode && window.darknode.agentExec), run: typeof (window.darknode && window.darknode.run), boot: !!document.getElementById('bootscreen'), sec: (document.querySelector('.nav-item.active, .nav-item.on, .nav-item[aria-current]') || {}).dataset?.sec || '' })"));
+    check("native window has the full native bridge (no run channel), no splash, on Terminal", st.exec === "function" && st.run === "undefined" && !st.boot && st.sec === "runner", JSON.stringify(st));
     const si = await nev("window.darknode.sysinfo().then(r => r.platform)");
     check("native IPC works from the native window", si === process.platform, si);
     await ev("document.querySelector('.dk-nv[data-native=\"scanner\"]').click()");
