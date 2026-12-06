@@ -157,6 +157,27 @@ scanner run; a command that names no readable target (a target list file, a
 variable) is refused. The old `run` channel, which spawned a shell for the
 renderer and had no caller, is removed.
 
+### Known limits of the command gate
+
+`lib/scope/cmdgate.js` guards the Assistant. It is not a sandbox, and it misses five things:
+
+- **Tools not on its list.** It holds only the programs in `ACTIVE_TOOLS`. This gate does not hold:
+  - a scanner under another name, such as a renamed or self-built binary;
+  - a tool added to the world after the list was written;
+  - a scan written inline, such as a Python or shell loop that opens connections.
+
+  The host guard (`hosts.js`) still asks before a call that names an unverified host.
+- **Anything that is not on the command line.** It reads the command as written, so it does not see:
+  - a scanner started from a script file, an alias, a shell function, a Makefile or npm script, or another program;
+  - a host built at run time (a variable, `$(...)`, base64).
+
+  A listed tool whose target cannot be read is still refused.
+- **Where a verified name points.** Proof covers a domain name, not the addresses it resolves to. If a verified name is pointed at an address you do not own, a scan of that name reaches that address.
+- **What a tool does on its own.** nmap scripts, nuclei templates and similar plugins can send requests to hosts that the command line does not name. The app's own nmap runs (`nmap:scan`) use fixed options and only nmap's default scripts. In a shell command, nmap also runs:
+  - a script file the command names;
+  - a bare script name it finds in its own directories, including `~/.nmap/scripts`.
+- **The Terminal.** The Terminal section is your own shell, and nothing in it passes this gate. That covers commands you type, commands you start from a Run button, and commands the Deck types there for you to send with Enter. The gate covers only the commands the Assistant runs itself.
+
 ## Tests
 
 - `test/ownership/ownership.test.mjs`: the module (DNS, file, expiry, ranges,
