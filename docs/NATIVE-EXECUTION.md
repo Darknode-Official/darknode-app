@@ -32,7 +32,7 @@ not as complete.
 | Subdomain enum | `subdomains:find` | crt.sh CT-log query over the network. | Needs live network/HTTP; deferred to a mocked-fetch harness. |
 | CVE search | `cve:search` | Live NVD query. | Needs live network; deferred to a mocked-fetch harness. |
 | HTTP request | `http:request` | Arbitrary method/headers/body with no CORS restriction. | Local-server test feasible; deferred (same pattern as fuzz test). |
-| QEMU VM runner | `vm:*` | Creates qcow2 disks, boots `qemu-system-x86_64`, controls over QMP, builds Darknode OS. Web cannot run a VM. | Needs QEMU installed + hardware virt; cannot run in this environment. |
+| QEMU VM runner | `vm:*` | Creates qcow2 disks, boots `qemu-system-x86_64`, controls over QMP. Web cannot run a VM. | Needs QEMU installed + hardware virt; cannot run in this environment. |
 | git / GitHub | `git:*`, `github:*` | clone/pull/push/branch/checkout/log/diff/status + GitHub API (issues/PR/gist/comment). | Needs a git binary + a scratch repo fixture; deferred to DA-012. |
 | pty terminals | `pty:*` | Real pseudo-terminals via node-pty. Web has no shell. | Needs node-pty native build + a pty-capable CI runner; deferred. |
 | MCP client | `mcp:*` | Connects to MCP servers, lists/calls tools, reads resources. | Needs a stub MCP server fixture; deferred. |

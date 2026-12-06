@@ -40,7 +40,7 @@ places and can cause real harm.
 ## No target? Practice legally
 
 Use purpose-built labs instead of live systems:
-[TryHackMe](https://tryhackme.com/) · [Hack The Box](https://www.hackthebox.com/) ·
+[TryHackMe](https://tryhackme.com/) · [CyberDefenders](https://cyberdefenders.org/) ·
 [PortSwigger Web Security Academy](https://portswigger.net/web-security) ·
 [OWASP](https://owasp.org/)
 
