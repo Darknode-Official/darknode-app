@@ -65,4 +65,4 @@ $ node --check main.js   # passes (handlers still parse after extraction)
 
 - The extraction preserves observable behavior but was verified by `node --check` + the new unit tests, NOT by launching Electron (no GUI/display in this environment). A smoke-run of the app on real hardware remains owner-side.
 - The NOT-YET-TESTED paths depend on live network, QEMU, node-pty, or external services; their tests need fixtures/mocks built in DA-012. They are implemented but their native paths are unproven by an automated test as of this item.
-- DA-002's larger ask — reimplementing the web-only flagship platforms and the in-console GHDB / private-cloud generator natively (DA-001 GAP rows 1, 6, 9, 20) — is NOT started; those remain external-browser links.
+- DA-002's larger ask — reimplementing the web-only flagship platforms and the in-console private-cloud generator natively (DA-001 GAP rows 1, 9, 20) — is NOT started; those remain external-browser links.
