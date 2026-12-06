@@ -71,8 +71,8 @@ group("scope.playbooks: main-process playbooks", () => {
   test("with the real enforcer: a remote host is refused, this machine and a verified domain run", async () => {
     const cwd = mkdtempSync(join(tmpdir(), "dn-pb-"));
     try {
-      const own = O.createOwnership({ store: O.memoryStore({ tokens: {}, verified: { "example.com": { method: "dns", at: Date.now() } } }), interfaces: IFS,
-        resolveTxt: async () => { throw new Error("ENODATA"); }, fetchText: async () => ({ status: 404, body: "" }) });
+      const own = O.createOwnership({ store: O.memoryStore({ tokens: { "example.com": "tok" }, verified: { "example.com": { method: "dns", at: Date.now() } } }), interfaces: IFS,
+        resolveTxt: async (n) => { if (n === "_darknode-verify.example.com") return [["darknode-verify=tok"]]; throw new Error("ENODATA"); }, fetchText: async () => ({ status: 404, body: "" }) }); // proof looked up live
       const sc = new ScopeEnforcer(cwd, { ownership: own });
       const enforce = (k, t) => sc.enforce(k, t);
       const refused = await preparePlaybook("quick", "8.8.8.8", enforce);
