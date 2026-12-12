@@ -4,9 +4,10 @@
 
 # Darknode (desktop app)
 
-The Darknode security console — a cross-platform Electron app: an AI assistant, a
-QEMU VM runner that boots VMs from an ISO, a native port scanner, DNS/WHOIS/TLS
-recon, a code workbench, live terminals, MCP, and enterprise governance.
+The Darknode desktop app for macOS, Windows and Linux. It runs the Darknode Deck
+workspace and adds what a browser can't: a native port scanner and DNS/WHOIS/TLS
+checks that run only on domains you prove you own, live terminals, a QEMU VM runner,
+a code workbench, an AI assistant, MCP and enterprise governance.
 
 ## Architecture
 
