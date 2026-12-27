@@ -6,6 +6,10 @@ full renderer-side escape suite is NOT YET EXECUTED (needs a running Electron
 instance, unavailable here).
 **Date:** 2026-10-04
 
+> **Status note (2026-12-26):** the tables below are the 2026-10-04 state of the classic
+> window. Since then `webSecurity` is set explicitly, the `run` channel is removed, there
+> are 108 `ipcMain.handle` channels, and `webviewTag` is on only in the native tools window.
+
 ## BrowserWindow / webContents configuration (main.js `createWindow`, `web-contents-created`)
 
 | Control | Required | Found | Evidence |
@@ -108,10 +112,12 @@ renderer until D2. Code: `lib/webshell/{origin,serve,google-signin}.js`, `main.j
   after realpath, so symlinks cannot leave it). Tests: `test/webshell/serve.test.mjs`.
 - **Bridge:** exposed only in the top-level frame whose `location.href` is on the
   app origin. Tool iframes (`/<sec>?embed=1`) are same-origin but get **no** bridge:
-  they render third-party data and the site's CSP allows `'unsafe-inline'`, so a
+  they render third-party data, so a
   framed tool is treated as less trusted than the shell. `window.open("")` report
   windows (about:blank, opener's origin) get none either. The web shell exposes
-  only `desktop`, `auth.google`, `openExternal` and `titlebar`; the classic
+  only `desktop`, `auth.google`, `openExternal`, `titlebar` and `native` (open the
+  native tools window, plus read-only device, DNS/WHOIS/TLS, model, update and VM-count
+  checks); the classic
   shell/fs/pty surface stays classic-only until each capability is added on purpose.
 - **IPC sender check:** every `ipcMain.handle` is wrapped. In web mode a call is
   served only from the top frame on the app origin and only for the web-shell

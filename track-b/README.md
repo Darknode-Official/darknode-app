@@ -1,5 +1,8 @@
 # Darknode OS — Track B foundation
 
+> **Status note (2026-12-26):** the distribution now has its own repository,
+> `Darknode-Official/darknode-os` (private). This subtree is the original foundation.
+
 DO-001 is signed (**Track B**): the shipping **Darknode OS** is a Linux
 distribution with a custom compositor/shell/theme and an agentic security stack.
 The from-scratch x86 kernel is a separate research project ("Darknode Obsidian")
@@ -20,6 +23,7 @@ self-contained (liftable into a dedicated repo via `git subtree split`).
 
 ## Verify (both gates pass today)
 ```sh
+npm install   # the conformance checker needs js-yaml from node_modules
 node --test track-b/agent-control/scope-escape.test.mjs   # 11/11 pass
 node track-b/hardening/conformance-check.mjs              # 5 pass, 0 fail, exit 0
 ```

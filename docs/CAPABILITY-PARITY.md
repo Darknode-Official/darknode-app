@@ -5,6 +5,10 @@
 **Date:** 2026-10-04
 **Author:** autonomous engineering agent (Claude Opus 4.8)
 
+> **Status note (2026-12-26):** compares the website with the classic UI. Since v2.55 the
+> app ships the Deck itself, so the GAP and external-link rows no longer describe it, and
+> file, line and channel counts have moved (the root `app.js` is gone).
+
 ## Method and evidence
 
 Every row was reproduced from source in both repos, not inferred from docs. Markers:
