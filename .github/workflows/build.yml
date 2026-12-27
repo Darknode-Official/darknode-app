@@ -15,8 +15,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       # electron-builder auto-publishes to the GitHub Release matching the git
-      # tag; it needs a token to upload the installers + latest*.yml metadata
-      # (the latter is what the in-app auto-updater reads).
+      # tag; it needs a token to upload the installers + latest*.yml metadata.
+      # The app has no auto-updater: it checks the latest release and links to it.
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       DARKNODE_WEB: ${{ github.workspace }}/_web/public
     steps:

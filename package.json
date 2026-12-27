@@ -32,8 +32,7 @@
     "predist:mac": "node scripts/sync-web.mjs",
     "dist:mac": "electron-builder --mac dmg zip --universal",
     "predist": "node scripts/sync-web.mjs",
-    "dist": "electron-builder -mwl",
-    "publish:release": "bash scripts/publish-release.sh"
+    "dist": "electron-builder -mwl"
   },
   "devDependencies": {
     "electron": "^45.2.0",

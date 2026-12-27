@@ -1562,6 +1562,8 @@ const VM_DISKS = path.join(VM_DIR, "disks");
 const VM_RUN = path.join(VM_DIR, "run");
 const vmProcs = new Map(); // id -> { proc, display, vncPort, qmp }
 const QEMU = "qemu-system-x86_64";
+// VMs are controlled over a QMP unix socket, which Node cannot open on Windows.
+const VM_NO_WIN = "The VM runner works on Linux and macOS only.";
 
 function vmEnsureDirs() { for (const d of [VM_DIR, VM_DISKS, VM_RUN]) fs.mkdirSync(d, { recursive: true }); }
 function vmReadStore() { try { return JSON.parse(fs.readFileSync(VM_STORE, "utf8")).vms || []; } catch (_) { return []; } }
@@ -1599,8 +1601,9 @@ function qmp(sockPath, command, args, timeoutMs) {
 }
 
 ipcMain.handle("vm:deps", async () => {
+  if (process.platform === "win32") return { qemu: false, kvm: false, qemuPath: "", platform: "win32", unsupported: VM_NO_WIN };
   const q = await vmExec("bash", ["-lc", "command -v " + QEMU + " && command -v qemu-img"], 8000);
-  return { qemu: q.code === 0, kvm: vmHasKvm(), qemuPath: (q.out || "").trim().split("\n")[0] || "" };
+  return { qemu: q.code === 0, kvm: vmHasKvm(), qemuPath: (q.out || "").trim().split("\n")[0] || "", platform: process.platform };
 });
 ipcMain.handle("vm:list", () => {
   const vms = vmReadStore();
@@ -1612,6 +1615,7 @@ ipcMain.handle("vm:usage", () => {
   return { count: vms.length, running: vms.filter((v) => vmProcs.has(v.id)).length, lastStart: vms.reduce((m, v) => Math.max(m, Number(v.lastStarted) || 0), 0) };
 });
 ipcMain.handle("vm:create", async (_e, { name, memMB, cpus, diskGB, iso }) => {
+  if (process.platform === "win32") return { ok: false, error: VM_NO_WIN };
   vmEnsureDirs();
   name = (name || "vm").replace(/[^\w.-]/g, "_").slice(0, 40) || "vm";
   const id = "vm" + Date.now().toString(36);
@@ -1642,6 +1646,7 @@ ipcMain.handle("vm:delete", async (_e, { id, deleteDisk }) => {
   vmWriteStore(vms.filter((x) => x.id !== id)); return { ok: true };
 });
 ipcMain.handle("vm:start", async (_e, { id }) => {
+  if (process.platform === "win32") return { ok: false, error: VM_NO_WIN };
   if (vmProcs.has(id)) return { ok: true, already: true, vncPort: vmProcs.get(id).vncPort };
   const vms = vmReadStore(); const v = vms.find((x) => x.id === id); if (!v) return { ok: false, error: "no such vm" };
   vmEnsureDirs();

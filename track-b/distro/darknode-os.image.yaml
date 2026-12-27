@@ -39,7 +39,7 @@ base:
 reproducibility:
   enabled: true
   # All three are required for the "two builds -> bit-identical" acceptance test.
-  sourceDateEpoch: 1756684800     # == base.snapshot, seconds
+  sourceDateEpoch: 1788220800     # == base.snapshot, seconds
   deterministicOrdering: true     # sort package install + tar entries
   stripNondeterminism: true       # normalize timestamps/gzip headers in the image
   sbom: true                      # emit an SBOM alongside each image
