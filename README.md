@@ -165,4 +165,4 @@ all privileged actions cross a validated IPC boundary (see
 
 ## License
 
-See `LICENSE`.
+Free to download and use, personal or commercial. See [LICENSE](LICENSE).
