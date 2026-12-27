@@ -4,6 +4,9 @@
 **Status:** PARTIAL — native paths enumerated; recon scan + fuzz extracted into testable modules and backed by native-path tests; remaining paths documented with the reason they are not yet test-backed.
 **Date:** 2026-10-04
 
+> **Status note (2026-12-26):** these paths now live in the native tools window. Scans and
+> fuzzing also need proof of ownership; see `SCOPE-ENFORCEMENT.md`.
+
 Each capability below is something a browser can only simulate, link out to, or
 cannot do at all, and that the desktop main process executes against the real
 OS/network. "Test" names the file that exercises the native path; "NOT YET

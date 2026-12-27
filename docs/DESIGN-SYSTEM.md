@@ -7,6 +7,10 @@ both apps on a display — unavailable in this environment — and an owner deci
 below).
 **Date:** 2026-10-04
 
+> **Status note (2026-12-26):** the native tools window was moved to the canonical tokens on
+> 2026-10-10 and the baseline in `design/tokens-exceptions.json` is now empty; the 13 forks,
+> the line counts and "Blocking decision" below are history.
+
 ## Ground truth (reproduced from source, [C])
 
 - The website ships a full design system in `darknode-web/public/css/styles.css`

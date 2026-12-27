@@ -2,7 +2,7 @@
 
 Darknode packages defensive security tooling — workstation audits, forensics,
 port scanning and recon checks of your own assets, and reference links — into one
-console. It ships no exploit, payload or password-attack tooling, and its active
+app. It ships no exploit, payload or password-attack tooling, and its active
 scans (port scan, directory fuzz, recon playbooks) run only against this machine,
 its own VMs and containers, or a domain you have proven you own (a DNS TXT record
 or a file on the site; see Settings > Verified domains). It is for defending systems
@@ -46,7 +46,7 @@ Use purpose-built labs instead of live systems:
 
 ## Reporting a problem
 
-Found a security issue in Darknode itself? Contact the maintainer privately rather
+Found a security issue in Darknode itself? Email security@darknode.ai rather
 than filing a public issue with exploit details.
 
 ---

@@ -1,5 +1,8 @@
 # Darknode Desktop — Expansion Plan
 
+> **Status note (2026-12-26):** historical plan for the classic UI. Since v2.55 the main
+> window is the packaged Deck.
+
 Goal: grow the desktop app with **genuinely useful, tested, non-filler** code so
 it eventually exceeds the web platform in real capability (and line count).
 Baseline (2026-09-23): app ≈ 10.5K genuine source lines; web ≈ 385K. This is a

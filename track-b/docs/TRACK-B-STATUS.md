@@ -1,5 +1,8 @@
 # Track B — foundation status and execution map
 
+> **Status note (2026-12-26):** the dedicated repository recommended below exists:
+> `Darknode-Official/darknode-os` (private).
+
 DO-001 is signed (Track B): the shipping **Darknode OS** is a Linux
 distribution; the from-scratch kernel ("Darknode Obsidian") is a separate
 research project. This subtree holds the bounded, verifiable foundation built

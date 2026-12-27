@@ -5,6 +5,9 @@ conflict reconciler (the hardest, most-defect-prone piece the brief names) is bu
 and tested; identity-provider + transport wiring is DEFERRED (decision-blocked).
 **Date:** 2026-10-04
 
+> **Status note (2026-12-26):** describes the classic UI, now the native tools window.
+> Since v2.55 the main window is the packaged Deck, which has accounts, sign-in and sync.
+
 ## [V] reproduction — offline-first for local capability
 
 The brief marks DA-003 [V]: reproduce before remediating. Reproduced from source
