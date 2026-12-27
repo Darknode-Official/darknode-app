@@ -108,6 +108,7 @@ npm test                       # run the unit/native-path/security test suite
 
 Active. The VM runner creates qcow2 disks and boots VMs from a chosen ISO directly
 from the app. It runs and boots VMs; it does not build or download an OS image.
+It works on Linux and macOS, not on Windows yet.
 
 ## What works offline vs online
 

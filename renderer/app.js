@@ -1975,7 +1975,8 @@ ${ollamaLine}`;
 
     (async () => {
       const d = await S.vmDeps(); const dep = $("#vmdeps", el); if (!dep) return;
-      if (!d.qemu) { dep.className = "run-status bad"; dep.innerHTML = "QEMU not found. Install it: <code>sudo apt install qemu-system-x86 qemu-utils</code>, then Refresh."; }
+      if (d.unsupported) { dep.className = "run-status bad"; dep.textContent = d.unsupported; }
+      else if (!d.qemu) { dep.className = "run-status bad"; dep.innerHTML = "QEMU not found. Install it: <code>" + (d.platform === "darwin" ? "brew install qemu" : "sudo apt install qemu-system-x86 qemu-utils") + "</code>, then Refresh."; }
       else { dep.className = "run-status ok"; dep.textContent = "QEMU ready" + (d.kvm ? " · KVM acceleration enabled" : " · no KVM (software emulation — slower)"); }
     })();
 
