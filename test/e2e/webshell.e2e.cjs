@@ -213,26 +213,26 @@ async function run(w) {
   check("report window opens without the bridge", pr === JSON.stringify({ text: "report", bridge: false }), pr);
 
   // A client-side tool runs inside the Deck's tool workspace (offline too).
-  await ev("(() => { const c = document.querySelector('.dk .dk-gcard[data-sec=\"hashsuite\"]'); if (c) c.click(); })()");
-  let inDeck = await until(() => ev("!!document.querySelector('.dk iframe[src*=\"/hashsuite\"]')"), 3000);
+  await ev("(() => { const c = document.querySelector('.dk .dk-gcard[data-sec=\"cspevaluator\"]'); if (c) c.click(); })()");
+  let inDeck = await until(() => ev("!!document.querySelector('.dk iframe[src*=\"/cspevaluator\"]')"), 3000);
   if (!inDeck) {
     await ev("document.getElementById('dkHSearch').click()"); await wait(400);
-    await ev("(() => { const i = document.querySelector('.dk-spot input'); i.value = 'Hash Suite'; i.dispatchEvent(new Event('input', { bubbles: true })); })()"); await wait(500);
+    await ev("(() => { const i = document.querySelector('.dk-spot input'); i.value = 'CSP Evaluator'; i.dispatchEvent(new Event('input', { bubbles: true })); })()"); await wait(500);
     await ev("(() => { const i = document.querySelector('.dk-spot input'); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()");
-    inDeck = await until(() => ev("!!document.querySelector('.dk iframe[src*=\"/hashsuite\"]')"), 8000);
+    inDeck = await until(() => ev("!!document.querySelector('.dk iframe[src*=\"/cspevaluator\"]')"), 8000);
   }
-  let digest = "";
+  let verdict = "";
   if (inDeck) {
-    const fdoc = "document.querySelector('.dk iframe[src*=\"/hashsuite\"]').contentDocument";
-    const hs = await until(() => ev(`!!(${fdoc} && ${fdoc}.getElementById('compute-btn'))`), 25000);
-    if (hs) {
-      await ev(`(() => { const d = ${fdoc}; const i = d.getElementById('compute-input'); i.value = 'abc'; i.dispatchEvent(new Event('input', { bubbles: true })); const a = d.getElementById('compute-algo'); const o = Array.from(a.options).find(o => /sha-?256/i.test(o.value + o.textContent)); if (o) { a.value = o.value; a.dispatchEvent(new Event('change', { bubbles: true })); } d.getElementById('compute-btn').click(); })()`);
-      digest = await until(() => ev(`((${fdoc}.getElementById('compute-output') || {}).textContent || '')`).then((t) => /ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad/i.test(t) && t), 10000);
+    const fdoc = "document.querySelector('.dk iframe[src*=\"/cspevaluator\"]').contentDocument";
+    const ready = await until(() => ev(`!!(${fdoc} && ${fdoc}.getElementById('csp-analyze-btn'))`), 25000);
+    if (ready) {
+      await ev(`(() => { const d = ${fdoc}; const i = d.getElementById('csp-input'); i.value = "script-src 'unsafe-inline' *"; i.dispatchEvent(new Event('input', { bubbles: true })); d.getElementById('csp-analyze-btn').click(); })()`);
+      verdict = await until(() => ev(`((${fdoc}.getElementById('csp-results') || {}).textContent || '')`).then((t) => /unsafe-inline/i.test(t) && t), 10000);
     }
   }
-  check("local tool (Hash Suite SHA-256) runs inside the Deck", !!digest, inDeck ? "frame ok" : "frame not opened");
+  check("local tool (CSP Evaluator) runs inside the Deck", !!verdict, inDeck ? "frame ok" : "frame not opened");
   await wait(600);
-  await shot(w, (OFFLINE ? "offline-" : "") + "deck-tool-hashsuite-1300x840");
+  await shot(w, (OFFLINE ? "offline-" : "") + "deck-tool-cspevaluator-1300x840");
 
   // Tool iframe (?embed=1): same origin, but no bridge and not in desktop mode.
   const fr = await ev(`new Promise((res) => { const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;left:0;top:0;width:400px;height:300px;opacity:0'; f.src = '/hashsuite?embed=1'; f.onload = () => setTimeout(() => { const cw = f.contentWindow; res(JSON.stringify({ desktop: !!(cw.darknode && cw.darknode.desktop), auth: !!(cw.darknode && cw.darknode.auth), attr: cw.document.documentElement.hasAttribute('data-desktop') })); f.remove(); }, 2500); document.body.appendChild(f); })`);
