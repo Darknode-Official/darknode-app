@@ -124,6 +124,9 @@ exact about what that means (measured 2026-10-04):
   proxy), the update check (GitHub Releases), CVE/threat lookups, live recon that
   contacts real hosts (DNS/WHOIS/TLS/subdomains/scan/fuzz against a remote target),
   and the "Web tools" grid (which opens the darknode.ai catalog in the system browser).
+- **Sent to Google:** the "Darknode AI" model uses Google's free Gemini service, which may use what it
+  gets to improve its products. The chat shows this, asks before each tool call and sends the result only
+  if you agree. Local models and your own Claude key don't use Gemini.
 
 Tool-count note: the app ships **73** offline in-app tools (the CLI-tool launcher
 was removed 2026-12-04 when the app became defensive-only), and mirrors **277** darknode.ai Toolbox tiles (external links; tiles the site no longer has were removed 2026-12-05). The
