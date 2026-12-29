@@ -4,6 +4,18 @@ import A from "../lib/anthropic.js";
 
 const { toAnthropicBody, mergeTurns } = A;
 
+group("anthropic: a user's own key gets a request current models accept", () => {
+  const model = (m) => toAnthropicBody({ model: m, messages: [{ role: "user", content: "hi" }] }).model;
+  test("the default and the retired models map to served ones; other ids pass through", () => {
+    for (const m of ["", "llama3", "sonnet", "claude-sonnet-4-5", "claude-sonnet-4-5-20250929"]) assert.equal(model(m), "claude-sonnet-5-6", m);
+    for (const m of ["opus", "claude-opus-4-1", "claude-opus-4-1-20250805"]) assert.equal(model(m), "claude-opus-5-6", m);
+    assert.equal(model("claude-fable-5-2"), "claude-fable-5-2");
+  });
+  test("temperature is never sent", () => {
+    assert.ok(!("temperature" in toAnthropicBody({ model: "claude", messages: [], options: { temperature: 0.2 } })));
+  });
+});
+
 group("anthropic: a malformed turn does not crash body assembly", () => {
   test("mergeTurns skips null/undefined entries", () => {
     const out = mergeTurns([null, { role: "user", content: "hi" }, undefined, { role: "user", content: "there" }]);

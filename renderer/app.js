@@ -217,7 +217,7 @@ const DAI = {
     { id: "darknode", name: "Darknode AI", kind: "cloud", sub: "web access", group: "Darknode models" },
     { id: "dn13", name: "Darknode 13b", kind: "local", sub: "on-device", group: "Darknode models", tag: () => DAI_LS("s_dai_13b", "darknode-13b") },
     { id: "dn33", name: "Darknode 33b", kind: "local", sub: "on-device", group: "Darknode models", tag: () => DAI_LS("s_dai_33b", "darknode-33b") },
-    { id: "fable", name: "Fable", kind: "cloud", sub: "Claude-family", group: "Claude", claude: true, model: () => DAI_LS("s_dai_fable_model", "claude-fable-5-1") },
+    { id: "fable", name: "Fable", kind: "cloud", sub: "Claude-family", group: "Claude", claude: true, model: () => DAI_LS("s_dai_fable_model", "claude-fable-5-2") },
   ],
   sel: () => DAI_LS("s_dai_sel", "darknode"),
   setSel: (id) => { try { localStorage.setItem("s_dai_sel", id); } catch (_) {} },
@@ -3522,7 +3522,7 @@ ${ollamaLine}`;
       if ((!goal && !imgs.length) || running) return;
       let mdl;
       if (AI.isApi()) { mdl = AI.apiModel(); if (!mdl) { stat.className = "run-status bad"; stat.textContent = "set a model in Assistant settings (Any model)"; return; } }
-      else if (AI.isClaude()) { mdl = (model.value && !/not running|no models/.test(model.value)) ? model.value : "claude-sonnet-4-5"; } // toAnthropicBody normalizes; Ollama needn't be running
+      else if (AI.isClaude()) { mdl = (model.value && !/not running|no models/.test(model.value)) ? model.value : "claude-sonnet-5-6"; } // toAnthropicBody normalizes; Ollama needn't be running
       else { mdl = model.value; if (!mdl || /not running|no models/.test(mdl)) { stat.className = "run-status bad"; stat.textContent = "no usable model — start Ollama, or switch engine in settings"; return; } }
       $("#aggoal", el).value = ""; pendingImgs = []; drawAgThumbs(); agMdl = mdl;
       await ensureMcp();
@@ -3583,7 +3583,7 @@ ${ollamaLine}`;
         <label class="pb-f" style="margin-bottom:8px"><span>Darknode 13b — Ollama tag</span><input class="in mono" id="dai13b" spellcheck="false" placeholder="darknode-13b"></label>
         <label class="pb-f" style="margin-bottom:8px"><span>Darknode 33b — Ollama tag</span><input class="in mono" id="dai33b" spellcheck="false" placeholder="darknode-33b"></label>
         <label class="pb-f" style="margin-bottom:8px"><span>Fable — Anthropic API key</span><input class="in" id="daiakey" type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false"></label>
-        <label class="pb-f" style="margin-bottom:8px"><span>Fable — model (optional)</span><input class="in mono" id="daifmodel" spellcheck="false" placeholder="claude-fable-5-1"></label>
+        <label class="pb-f" style="margin-bottom:8px"><span>Fable — model (optional)</span><input class="in mono" id="daifmodel" spellcheck="false" placeholder="claude-fable-5-2"></label>
         <div class="btns" style="margin-top:6px"><button class="btn sm" id="daisave">Save</button><span class="run-status" id="daimsg"></span></div>
       </div>
       <div class="card"><div class="lbl">MCP servers</div>
