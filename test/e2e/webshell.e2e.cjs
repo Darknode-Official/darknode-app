@@ -122,7 +122,7 @@ async function run(w) {
   await wait(2500);
   await shot(w, (OFFLINE ? "offline-" : "") + "home-ai-1300x840");
   const model = await until(() => ev("(() => { const f = document.querySelector('.dk iframe[src*=\"/ai\"]'); const sel = f && f.contentDocument && f.contentDocument.getElementById('aiModel'); return sel ? sel.value : ''; })()"), 10000);
-  check("the Assistant starts on Gemini, with the notice about Google and no built-in Claude", /^gemini:/.test(model || "") && await ev("(() => { const d = document.querySelector('.dk iframe[src*=\\"/ai\\"]').contentDocument; return /Google may use/.test(d.getElementById('aiNotice').innerText) && !d.querySelector('#aiModel option[value^=\\"anthropic:\\"]'); })()"), model);
+  check("the Assistant starts on Gemini, with the notice about Google and no built-in Claude", /^gemini:/.test(model || "") && await ev("(() => { const d = document.querySelector('.dk iframe[src*=\"/ai\"]').contentDocument; return /Google may use/.test(d.getElementById('aiNotice').innerText) && !d.querySelector('#aiModel option[value^=\"anthropic:\"]'); })()"), model);
 
   // "This computer": the Deck opens the app's native tools in their own window.
   check("Deck shows the native tools group", await ev("!!document.querySelector('.dk-nv[data-native=\"runner\"]')"));
