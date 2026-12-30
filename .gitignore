@@ -9,3 +9,4 @@ oauth.config.json
 BUILDLOG.md
 web/
 .cache/
+lib/webshell/google-client.json

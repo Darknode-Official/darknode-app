@@ -33,6 +33,7 @@ const { createVault, electronBackend } = require("./lib/secret/vault");
 const webshell = require("./lib/webshell/origin");
 const { createHandler: createWebHandler } = require("./lib/webshell/serve");
 const { runGoogleSignIn } = require("./lib/webshell/google-signin");
+const { pickClient, readPackaged } = require("./lib/webshell/google-client");
 
 // DA-008: redact secrets from the main-process log channel. Any value the vault
 // holds is registered with the redactor, so even an unusual token is scrubbed
@@ -991,10 +992,7 @@ ipcMain.handle("openExternal", (_e, url) => {
 // system browser runs loopback + PKCE and only the Google ID token comes back;
 // the page signs in to Firebase with it. One flow at a time; a new request
 // cancels the previous one. Nothing here logs or stores the token.
-const GOOGLE_SIGNIN = {
-  clientId: process.env.DARKNODE_GOOGLE_CLIENT_ID || _oauthCfg.googleSignInClientId || _oauthCfg.gmailClientId || "",
-  clientSecret: process.env.DARKNODE_GOOGLE_CLIENT_SECRET || _oauthCfg.googleSignInClientSecret || (_oauthCfg.googleSignInClientId ? "" : _oauthCfg.gmailClientSecret) || "",
-};
+const GOOGLE_SIGNIN = pickClient(process.env, _oauthCfg, readPackaged());
 let _cancelGoogle = null;
 ipcMain.handle("auth:google", async () => {
   if (_cancelGoogle) { try { _cancelGoogle(); } catch (_) {} }
