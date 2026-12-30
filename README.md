@@ -71,6 +71,10 @@ Google sign-in in the Deck reads `DARKNODE_GOOGLE_CLIENT_ID` /
 `DARKNODE_GOOGLE_CLIENT_SECRET`, or `googleSignInClientId` / `googleSignInClientSecret`
 in the same file, and falls back to the Gmail client when neither is set.
 
+Released apps carry their own sign-in client. `build.yml` writes it from the repository
+secrets `DARKNODE_GOOGLE_CLIENT_ID` and `DARKNODE_GOOGLE_CLIENT_SECRET`, and stops the
+release if either is missing. Use a "Desktop app" client from the Firebase project.
+
 ## Installation
 
 Prebuilt downloads are on the
