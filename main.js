@@ -796,7 +796,7 @@ ipcMain.handle("dai:stream", (_e, { id, messages }) => new Promise((resolve) => 
     { hostname: "darknode-proxy.darknode-ai.workers.dev", port: 443, path: "/api/chat", method: "POST",
       headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(data) } },
     (r) => {
-      if (r.statusCode >= 400) { let e = ""; r.on("data", (d) => (e += d)); r.on("end", () => { let msg = e; try { const j = JSON.parse(e); msg = (j && j.error) || e; } catch (_) {} done({ ok: false, error: "Darknode AI " + r.statusCode + ": " + String(msg).slice(0, 300) }); }); return; }
+      if (r.statusCode >= 400) { let e = ""; r.on("data", (d) => (e += d)); r.on("end", () => { let msg = e; try { const j = JSON.parse(e); msg = (j && j.error) || e; } catch (_) {} done({ ok: false, error: (r.statusCode === 451 ? "" : "Darknode AI " + r.statusCode + ": ") + String(msg).slice(0, 300) }); }); return; }
       r.setEncoding("utf8"); // decode on the stream so a multibyte char split across chunks is never mangled
       let buf = "";
       const pump = (d) => {

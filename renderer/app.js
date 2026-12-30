@@ -912,6 +912,7 @@ const sections = {
                 </div>
               </div>
               <div id="dai-status" class="ai2-status"></div>
+              <div id="dai-notice" class="ai2-status" hidden>${esc(DN_GEMINI.NOTICE)}</div>
             </div>
           </div>
         </div>
@@ -931,7 +932,7 @@ const sections = {
     // Restore the chosen model and keep the composer placeholder in step.
     modelSel.value = DAI.sel();
     if (modelSel.selectedIndex < 0) modelSel.value = "darknode";
-    const syncPlaceholder = () => { input.placeholder = "Message " + DAI.model().name; };
+    const syncPlaceholder = () => { input.placeholder = "Message " + DAI.model().name; $("#dai-notice", el).hidden = !DN_GEMINI.isGemini(DAI.model()); };
     syncPlaceholder();
     modelSel.onchange = () => { DAI.setSel(modelSel.value); syncPlaceholder(); if (status) status.textContent = "Switched to " + DAI.model().name; input.focus(); };
 
@@ -1060,12 +1061,12 @@ const sections = {
       const ico = $(".dai-tool-ico", card); if (ico) ico.innerHTML = bad ? "&#10005;" : "&#10003;";
       body.innerHTML = `<pre class="dai-tool-out${bad ? " err" : ""}">${esc(hclip(txt, 3000))}</pre>`; if (atBottom()) toBottom();
     }
-    function confirmCard(card, name, foreign) {
+    function confirmCard(card, name, foreign, gemini) {
       return new Promise((resolve) => {
         const body = $(".dai-tool-body", card);
         body.removeAttribute("hidden"); card.classList.add("open");
         const row = document.createElement("div"); row.className = "dai-tool-confirm";
-        row.innerHTML = `<span>Run <b>${esc(name)}</b>?${foreign && foreign.length ? ` It reaches ${esc(foreign.join(", "))}, which is not this machine or a verified domain.` : ""}</span><button class="btn sm" data-ok>Approve</button><button class="btn sm ghost" data-no>Deny</button>`;
+        row.innerHTML = `<span>Run <b>${esc(name)}</b>?${foreign && foreign.length ? ` It reaches ${esc(foreign.join(", "))}, which is not this machine or a verified domain.` : ""}${gemini ? " The result goes to Google Gemini. " + esc(DN_GEMINI.NOTICE) : ""}</span><button class="btn sm" data-ok>${gemini ? "Run and send to Gemini" : "Approve"}</button><button class="btn sm ghost" data-no>Deny</button>`;
         body.appendChild(row); toBottom();
         row.querySelector("[data-ok]").onclick = () => { row.remove(); resolve(true); };
         row.querySelector("[data-no]").onclick = () => { row.remove(); resolve(false); };
@@ -1082,17 +1083,17 @@ const sections = {
       if (i >= 0 && j > i) { o = tryParse(t.slice(i, j + 1)); if (o) return o; }
       return null;
     }
-    async function callModel(sid, out) {
+    async function callModel(sid, out, m) {
       let acc = "";
       _ollamaTokenCb = (d) => { if (!d || d.id !== sid) return; acc += d.chunk; const stick = atBottom(); const shown = stripThink(acc); if (out) out.innerHTML = shown ? mdHtml(shown) : (/<think>/i.test(acc) ? '<span class="dai-think">Reasoning…</span>' : ""); if (stick) toBottom(); };
-      const m = DAI.model(); let r;
+      const messages = DN_GEMINI.outgoing(history, m); let r;
       try {
         // think:false — the local models are qwen3-based and otherwise stream their
         // reasoning into a separate "thinking" field (invisible here), which looks
         // frozen for many seconds. Disabling it gives snappy, direct replies + clean tool JSON.
-        if (m.kind === "local") r = await S.ollamaStream(sid, { model: m.tag(), messages: history, think: false });
-        else if (m.claude) r = await S.claudeStream(sid, { model: m.model(), messages: history }, DAI.anthropicKey());
-        else r = await S.daiStream(sid, history);
+        if (m.kind === "local") r = await S.ollamaStream(sid, { model: m.tag(), messages, think: false });
+        else if (m.claude) r = await S.claudeStream(sid, { model: m.model(), messages }, DAI.anthropicKey());
+        else r = await S.daiStream(sid, messages);
       } catch (e) { r = { ok: false, error: (e && e.message) || "stream error" }; }
       _ollamaTokenCb = null;
       if (!r || !r.ok) return { ok: false, error: (r && r.error) || "Darknode AI is unavailable right now." };
@@ -1108,7 +1109,7 @@ const sections = {
       history[0] = { role: "system", content: buildSys() };
       for (let step = 0; step < MAX_STEPS; step++) {
         const sid = "dai" + (++seq);
-        const res = await callModel(sid, out);
+        const res = await callModel(sid, out, m0);
         out.classList.remove("dai-live");
         if (!res.ok) { out.classList.add("dai-err"); out.textContent = res.error; return; }
         const call = parseToolCall(res.content);
@@ -1125,10 +1126,12 @@ const sections = {
         let result;
         // A call that names a host other than this machine or a verified domain needs approval in every mode.
         const foreign = await foreignHosts(call.tool, call.args);
-        if ((foreign.length || (tool.danger && perm() === "ask")) && !(await confirmCard(card, call.tool, foreign))) result = { error: "denied by user" + (foreign.length ? " (not this machine or a verified domain: " + foreign.join(", ") + ")" : "") };
+        // With Gemini every call asks, because the result goes to Google.
+        const gemini = DN_GEMINI.isGemini(m0);
+        if ((gemini || foreign.length || (tool.danger && perm() === "ask")) && !(await confirmCard(card, call.tool, foreign, gemini))) result = { error: "denied by user" + (foreign.length ? " (not this machine or a verified domain: " + foreign.join(", ") + ")" : "") };
         else { try { result = await tool.run(call.args || {}); } catch (e) { result = { error: (e && e.message) || "tool error" }; } }
         setToolResult(card, result);
-        history.push({ role: "user", content: "Tool result for " + call.tool + ":\n" + hclip(JSON.stringify(result), 8000) });
+        history.push({ role: "user", content: "Tool result for " + call.tool + ":\n" + hclip(JSON.stringify(result), 8000), gemini });
         out = addAI();
       }
       out.classList.remove("dai-live"); out.classList.add("dai-err"); out.textContent = "Stopped after " + MAX_STEPS + " tool steps. Ask me to continue if needed.";
@@ -1188,7 +1191,7 @@ const sections = {
     let curId = null; try { curId = localStorage.getItem(CUR_KEY) || null; } catch (_) {}
     const deriveTitle = (msgs) => { const u = msgs.find((m) => m.role === "user"); let t = ((u && u.content) || "New chat").replace(/\s+/g, " ").trim(); if (!t) t = "New chat"; return t.length > 46 ? t.slice(0, 46) + "…" : t; };
     function persist() {
-      const msgs = history.slice(1).map((m) => ({ role: m.role, content: m.content }));
+      const msgs = history.slice(1).map((m) => ({ role: m.role, content: m.content, ...(m.gemini ? { gemini: true } : {}) }));
       if (!msgs.length) return;
       if (!curId) { curId = uid(); try { localStorage.setItem(CUR_KEY, curId); } catch (_) {} }
       const convos = loadConvos();
@@ -1219,7 +1222,7 @@ const sections = {
       const c = loadConvos().find((x) => x.id === id); if (!c) return;
       curId = id; try { localStorage.setItem(CUR_KEY, id); } catch (_) {}
       history = [{ role: "system", content: sysBase }];
-      (c.msgs || []).forEach((m) => history.push({ role: m.role, content: m.content }));
+      (c.msgs || []).forEach((m) => history.push({ role: m.role, content: m.content, gemini: !!m.gemini }));
       dai.classList.remove("blank"); renderThread(); drawHistory();
     }
     function newChat() {
@@ -1233,7 +1236,7 @@ const sections = {
     $("#dai-clear", el).onclick = () => newChat();
 
     // Restore the current conversation (if any) on open.
-    if (curId) { const c = loadConvos().find((x) => x.id === curId); if (c && c.msgs && c.msgs.length) { (c.msgs).forEach((m) => history.push({ role: m.role, content: m.content })); dai.classList.remove("blank"); renderThread(); } else curId = null; }
+    if (curId) { const c = loadConvos().find((x) => x.id === curId); if (c && c.msgs && c.msgs.length) { (c.msgs).forEach((m) => history.push({ role: m.role, content: m.content, gemini: !!m.gemini })); dai.classList.remove("blank"); renderThread(); } else curId = null; }
     drawHistory();
 
     // History rail is an overlay drawer: inert while closed, Escape / backdrop closes it.
