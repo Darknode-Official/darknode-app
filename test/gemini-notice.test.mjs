@@ -20,6 +20,7 @@ group("home chat: tool results reach Gemini only with the user's agreement", () 
     assert.ok(!text.includes("SECRET-A") && text.includes("SHARED-B"));
     assert.equal(out[2].content, "The result of an earlier read_file call was not shared with this model.");
     assert.equal(out[1].content, "what is in notes.txt?");
+    assert.deepEqual(out.map((m) => m.toolResult), [undefined, undefined, undefined, { gemini: true }], "only the agreed result carries the marker the server requires");
   });
   test("local models and the user's own Claude key get every result, and no extra fields", () => {
     for (const m of [LOCAL, FABLE]) {
