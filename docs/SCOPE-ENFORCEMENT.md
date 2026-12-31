@@ -169,13 +169,33 @@ host key messages, so scp, sftp, git and rsync over ssh are covered too.
   it go on, and a warning names the server and the new fingerprint.
 - **Going around it:** a command that turns the check off
   (`StrictHostKeyChecking=no` or `accept-new`, another known_hosts file,
-  `SSH_ASKPASS`) or edits the remembered keys (`ssh-keygen -R`, writing to
+  `SSH_ASKPASS`), gives ssh, scp or sftp a settings file of its own (`-F`, also through
+  git's `core.sshCommand` or `GIT_SSH_COMMAND`), or edits the remembered keys (`ssh-keygen -R`, writing to
   `known_hosts`) is refused. So is a file write that does the same.
 
-It does not see a script that answers ssh in a terminal of its own (`expect`), an
-ssh setting in a file passed with `-F`, a tool that turns the check off when it starts
-ssh itself (`vagrant ssh`), or a command built at run time. The user's
-own terminal tabs are not touched: there, ssh asks as usual.
+`-F` is refused even when the file is harmless, and text that only mentions such a
+command (`git commit -m "ssh -F ..."`) can be refused too.
+
+It reads the command as written, so these still get around it:
+
+- settings already in `~/.ssh/config` or `/etc/ssh`, or in a file they include. The app
+  refuses to write such settings there with its file tool, but a shell command can;
+- git settings that are already saved: a repository's own `core.sshCommand`, or `GIT_SSH`
+  pointing to a program;
+- `-F` inside a script, an alias, a function or a Makefile, or put together at run time
+  (a variable, `base64 -d | sh`), and an ssh binary under another name;
+- other programs that hand a settings file to ssh: `sshfs -F`, `ssh-copy-id -F`,
+  `ansible`, `scp -S`;
+- `-o ProxyCommand` and `-o HostKeyAlias`: they change where the connection goes or which
+  remembered key is compared, but ssh still checks the key and still asks about a new one;
+- `-o PKCS11Provider`, which loads a library into ssh. A command that can do this can run
+  that code anyway;
+- a script that answers ssh in a terminal of its own (`expect`), and tools that turn the
+  check off when they start ssh (`vagrant ssh`).
+
+None of these can get the saved password, because it is never typed for ssh
+(`docs/CREDENTIAL-HANDLING.md`). The user's own terminal tabs are not touched: there, ssh
+asks as usual.
 
 ### Known limits of the command gate
 

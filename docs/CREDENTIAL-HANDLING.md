@@ -85,22 +85,23 @@ transitional fallback) and write through `DnSecrets.set` (persists to the vault)
 
 The Assistant can type one saved password (Settings, Autonomy). A prompt is only text,
 and any program or server can print it, so a prompt only decides when to look. The
-password is typed when the main process finds the real program waiting for it:
+password is typed when the main process finds the real sudo, su or doas of this computer
+waiting for it:
 
+- **Never for ssh.** Nothing is typed at a prompt of ssh, scp or sftp, for a password or a
+  key passphrase. ssh's own settings decide who really gets a password: another list of
+  server keys, a `ProxyCommand` to another machine, a library loaded with
+  `PKCS11Provider`. A check from outside cannot be sure of them all. The Assistant tells
+  the user to set up an SSH key or to use their own terminal.
 - **Which program.** It was started by this command, is in the foreground of its
-  terminal and is still asking. ssh must be the file `/usr/bin/ssh`, read from
-  `/proc/PID/exe`. For sudo, su and doas Linux hides that name, because they run as root,
-  so three facts stand in for it: the process gained root itself, it was started under
-  that name, and its code is exactly as large as the system's file.
-- **Which server (ssh).** Only a `user@host` the user listed in Settings. It is read from
-  that process's own arguments with `ssh -G`, never from the command text, and must match
-  the prompt. ssh with its host key check turned off gets nothing. The list starts empty.
-  Key passphrases are never typed.
+  terminal and is still asking. sudo, su and doas run as root, so Linux hides which file
+  they are. Three facts stand in for it: the process gained root itself, it was started
+  under that name, and its code is exactly as large as the system's file.
 - **Who else could take it.** Nothing is typed while another program is reading the same
   terminal, or might be, or while the terminal shows what is typed. A program that opened
   the terminal as `/dev/tty` counts too, even after it detached itself.
-- **How often.** Once per command for each server and once for this computer. If the same
-  program asks again, the Assistant is told the password was typed and refused.
+- **How often.** Once per command. If the same program asks again, the Assistant is told
+  the password was typed and refused.
 
 If any of this cannot be read, nothing is typed.
 
@@ -110,8 +111,8 @@ If any of this cannot be read, nothing is typed.
 - Linux systems that hide it: `/proc` mounted with `hidepid`, `kernel.yama.ptrace_scope`
   2 or 3, or a sudo file that users cannot read (Fedora).
 - A processor other than x64 or arm64.
-- ssh through a jump host (`-J`), or next to a program that waits for several things at
-  once (many Node programs): it cannot be told what they read.
+- Next to a program that waits for several things at once (many Node programs): it cannot
+  be told what they read.
 - When a program that detached itself from every terminal, and started after the command,
   is reading some `/dev/tty`: it cannot be told which terminal that is.
 - Programs that ask by themselves, such as `mysql -p`.
@@ -122,12 +123,9 @@ If any of this cannot be read, nothing is typed.
   check and the typing. It would have to be running as the user already.
 - A program as the user that turns the terminal's echo off itself while the real su or
   sudo reads its password from somewhere else.
-- A server on the user's list that is itself hostile. It is meant to get this password.
-- `vagrant ssh` and similar tools start the real ssh with its host key check off. The
-  password is not typed there, but the host key question does not appear either
-  (`docs/SCOPE-ENFORCEMENT.md`).
 
-`test/secret/ttyproc.test.mjs` runs these cases in a real terminal on Linux.
+`test/secret/ttyproc.test.mjs` runs these cases in a real terminal on Linux, with a real
+fake SSH server too.
 
 ## One local user cannot read another's stored credentials
 

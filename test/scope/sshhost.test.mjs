@@ -65,7 +65,15 @@ group("scope.sshhost: SSH host keys", () => {
       "ssh-keygen -R web1", "ssh-keygen -f ~/.ssh/known_hosts -R web1", "ssh-keyscan h >> ~/.ssh/known_hosts", "rm ~/.ssh/known_hosts", "sed -i 3d ~/.ssh/known_hosts", "ssh-keyscan h | tee -a ~/.ssh/known_hosts"]) assert.ok(S.sshBypass(c), c);
     for (const c of ["ssh h uptime", "ssh -o StrictHostKeyChecking=yes h", "ssh -o StrictHostKeyChecking=ask h", "ssh-keygen -lf k.pub", "ssh-keygen -t ed25519 -f k", "cat ~/.ssh/known_hosts", "grep -rn known_hosts src 2>/dev/null", "ls -la", "git pull"]) assert.equal(S.sshBypass(c), "", c);
   });
+  test("a separate settings file for ssh, scp, sftp or git's ssh is refused", () => {
+    for (const c of ["ssh -F cfg root@good.example", "ssh -Fcfg h", "ssh -vF cfg h", "ssh -p 22 -F cfg h", "ssh h -F cfg id", "ssh \"-F\" cfg h", "ssh -\"F\" cfg h", "s\\sh -F cfg h", "ssh \\\n -F cfg h", "ssh 2>/dev/null -F cfg h", "ssh &>log -F cfg h", "ssh $OPTS h -F cfg", "'ssh' -F /dev/null h", "/usr/bin/ssh -F cfg h",
+      "scp -F cfg a h:", "scp -P 22 -rF cfg a h:", "sftp -F cfg h", "C:\\Windows\\System32\\OpenSSH\\ssh.exe -F cfg h",
+      "cd /x && ssh -F cfg h", "sudo -u me ssh -F cfg h", "timeout 5 ssh -F cfg h", "echo h | xargs ssh -F cfg", "sh -c 'ssh -F cfg h'", "bash -c \"sh -c 'ssh -F cfg h'\"", "echo \"$(ssh -F cfg h)\"", "rsync -e 'ssh -F cfg' a h:", "rsync -e'ssh -F cfg' a h:",
+      "git -c core.sshCommand='ssh -F cfg' pull", "git -c core.sshcommand=ssh\\ -F\\ cfg pull", "git config --global core.sshCommand 'ssh -F cfg'", "git config core.sshCommand \"/opt/myssh -v -F cfg\"", "git clone --config=core.sshCommand='ssh -Fcfg' h:r", "GIT_SSH_COMMAND='ssh -F cfg' git pull", "export GIT_SSH_COMMAND=\"$MYSSH -F cfg\"; git pull"]) assert.ok(/-F/.test(S.sshBypass(c)), c);
+    for (const c of ["ssh h grep -F x f", "ssh -p 22 h ls -F", "ssh -oForwardAgent=no h", "ssh -o ForwardAgent=no h", "ssh -i Fkey h", "ssh -L 1:F:2 h", "ssh h 'ls -F /'", "scp -i Fkey a h:", "scp Ffile h:", "grep ssh -F notes", "ls /etc/ssh -F", "grep -F ssh notes", "journalctl -u ssh -F PRIORITY", "curl -F a=@ssh https://x.example", "ssh-keygen -F web1", "ssh h; tail -F log", "GIT_SSH_COMMAND='ssh -i k -o ForwardAgent=no' git pull", "git config core.sshCommand 'ssh -i k'", "git config core.sshCommand; grep -F x y", "echo \"it's\"", "echo 'open"]) assert.equal(S.sshBypass(c), "", c);
+  });
   test("the file writer cannot do it either", () => {
+    assert.ok(S.sshFileBypass("/home/t/.gitconfig", "[core]\n\tsshCommand = ssh -F cfg\n")); assert.ok(S.sshFileBypass("/r/.git/config", "[core]\n\tsshCommand = \"ssh -F cfg\"\n")); assert.equal(S.sshFileBypass("/home/t/.gitconfig", "[user]\n\tname = t\n"), "");
     assert.ok(S.sshFileBypass("/home/t/.ssh/known_hosts", "x")); assert.ok(S.sshFileBypass("C:\\Users\\t\\.ssh\\known_hosts2", "x")); assert.ok(S.sshFileBypass("/home/t/.ssh/config", "Host *\n  StrictHostKeyChecking no\n"));
     assert.equal(S.sshFileBypass("/home/t/.ssh/config", "Host a\n  Port 22\n"), ""); assert.equal(S.sshFileBypass("/home/t/notes.md", "StrictHostKeyChecking no"), "");
   });

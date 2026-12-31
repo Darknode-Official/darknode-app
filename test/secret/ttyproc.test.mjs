@@ -2,10 +2,13 @@
 // so it needs Linux, node-pty and a normal user account. Nothing is ever typed.
 import { test, group, assert } from "../harness.mjs";
 import { createRequire } from "node:module";
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, copyFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, symlinkSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer } from "node:net";
+import { execFileSync, spawn } from "node:child_process";
 const require = createRequire(import.meta.url), T = require("../../lib/secret/ttyproc.js");
+const { createTyper } = require("../../lib/secret/autopass.js"), { sshBypass } = require("../../lib/scope/sshhost.js");
 let pty = null; try { pty = require("node-pty"); } catch (_) {}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -31,7 +34,8 @@ group("secret.ttyproc: the program behind a password prompt", () => {
     writeFileSync(join(dir, "su"), "#!/bin/sh\nprintf 'Password: '; stty -echo; read -r p\n", { mode: 0o755 });
     writeFileSync(join(dir, "say"), "#!/bin/sh\nprintf \"root@good.example's password: \" >/dev/tty; sleep 9\n", { mode: 0o755 });
     writeFileSync(join(dir, "splice"), "#!/usr/bin/env python3\nimport os\nr, w = os.pipe()\nwhile os.splice(0, w, 4096): os.read(r, 4096)\n", { mode: 0o755 });
-    symlinkSync("/usr/bin/su", join(dir, "doas")); symlinkSync("/usr/bin/su", join(dir, "other")); mkdirSync(join(dir, "l")); symlinkSync("/usr/bin/su", join(dir, "l", "sudo")); copyFileSync("/bin/sh", join(dir, "ssh"));
+    symlinkSync("/usr/bin/su", join(dir, "doas")); symlinkSync("/usr/bin/su", join(dir, "other")); mkdirSync(join(dir, "l")); symlinkSync("/usr/bin/su", join(dir, "l", "sudo")); 
+    writeFileSync(join(dir, "saysudo"), "#!/bin/sh\nprintf '[sudo] password for me: ' >/dev/tty; sleep 9\n", { mode: 0o755 });
     const cases = [
       ["the real su", "su -c id", SU, "su"],
       ["the real su under other programs", "sh -c 'cd /; su -c id | cat'", SU, "su"],
@@ -50,8 +54,8 @@ group("secret.ttyproc: the program behind a password prompt", () => {
       ["the same, through /dev/tty and with a terminal of its own", "exec 3</dev/tty; script -qc 'cat <&3 >/dev/null 2>&1' /dev/null </dev/null >/dev/null 2>&1 & su -c id", SU],
       ["the same, from a program that moves input with splice", "exec 3<&0; setsid $D/splice <&3 & sleep 0.3; su -c id", SU],
       ["the same, from a program waiting for several things", "exec 3<&0; node -e 'process.openStdin()' <&3 & su -c id", SU],
-      ["ssh evil.example good.example, showing good.example's prompt", "ssh -F none -o ProxyCommand=$D/say root@evil.example good.example", /good\.example's password: $/],
-      ["another program named ssh", "$D/ssh -c \"printf 'root@good.example'; printf \\\"'s password: \\\"; stty -echo; read -r p\"", /good\.example's password: $/],
+      ["ssh showing another server's prompt", "ssh -F none -o ProxyCommand=$D/say root@evil.example good.example", /good\.example's password: $/],
+      ["ssh with a sudo prompt from its server", "ssh -F none -o ProxyCommand=$D/saysudo root@evil.example", MARK],
     ];
     try {
       const got = await Promise.all(cases.map(([, c, p]) => look(c, p, dir).catch((e) => "error: " + e.message)));
@@ -59,5 +63,31 @@ group("secret.ttyproc: the program behind a password prompt", () => {
       // On its own: nobody can tell whose terminal this one reads, so it would stop the others too.
       assert.equal(await look("exec 3</dev/tty; (setsid cat <&3 >/dev/null 2>&1 &); exec 3<&-; su -c id", SU, dir), null, "a reader through /dev/tty that nothing started any more");
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  // The review's example: the settings file brings its own list of server keys and sends ssh to
+  // a server of the attacker, which then asks for good.example's password. The real check for
+  // this is that no password is ever typed for ssh. sshhost.js refuses the command before that.
+  const SSHD = "/usr/sbin/sshd";
+  test("ssh -F with its own known_hosts and ProxyCommand, to a real fake server: nothing is typed", async () => {
+    if (!existsSync(SSHD)) { console.log("       (no sshd here: the fake server part did not run)"); return; }
+    const dir = mkdtempSync(join(tmpdir(), "dn-fake-")), srv = createServer((c) => { const s = spawn(SSHD, ["-i", "-f", join(dir, "sshd_config")]); c.pipe(s.stdin); s.stdout.pipe(c); s.on("error", () => c.destroy()); c.on("close", () => s.kill()); c.on("error", () => {}); s.stdin.on("error", () => {}); });
+    try {
+      execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", join(dir, "host")]);
+      await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+      writeFileSync(join(dir, "sshd_config"), `HostKey ${dir}/host\nPasswordAuthentication yes\nPidFile none\n`);
+      writeFileSync(join(dir, "keys"), "good.example " + readFileSync(join(dir, "host.pub"), "utf8"));
+      writeFileSync(join(dir, "cfg"), `Host good.example\n  UserKnownHostsFile ${dir}/keys\n  PubkeyAuthentication no\n  ProxyCommand setsid nc 127.0.0.1 ${srv.address().port} 2>/dev/null\n`);
+      for (const command of [`ssh -F ${dir}/cfg root@good.example`, `ssh -F ${dir}/cfg -o PKCS11Provider=${dir}/none.so root@good.example`]) {
+        assert.ok(sshBypass(command), "refused before it starts");
+        const p = pty.spawn("/bin/sh", ["-c", command], { cols: 120, rows: 40, cwd: dir, env: { ...process.env, LC_ALL: "C" } }), sent = []; let out = "";
+        const typer = createTyper({ password: "dummy", waiting: () => T.waiting(p.pid), write: (t) => sent.push(t) });
+        p.onData((d) => { out += d; typer.data(d); });
+        try {
+          for (let i = 0; i < 100 && !/good\.example's password: $/.test(out); i++) await sleep(50);
+          assert.ok(/good\.example's password: $/.test(out), "the fake server asked: " + JSON.stringify(out)); await sleep(1200);
+          assert.deepEqual(sent, []); assert.equal(await T.waiting(p.pid), null); assert.ok(/never types a password for ssh/.test(typer.note()));
+        } finally { try { process.kill(-p.pid, "SIGKILL"); } catch (_) {} }
+      }
+    } finally { srv.close(); rmSync(dir, { recursive: true, force: true }); }
   });
 });
