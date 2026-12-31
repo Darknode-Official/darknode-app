@@ -60,6 +60,7 @@ const DnSecrets = (() => {
     }
   }
   try { hydrate(); } catch (_) {}
+  try { localStorage.removeItem("s_auto_pass_hosts"); } catch (_) {} // the old list of SSH servers; no password is typed for ssh any more
   return { get, set, isSecret, KEYS, hydrate };
 })();
 
@@ -3611,7 +3612,7 @@ ${ollamaLine}`;
         <p class="muted" style="margin:0 0 10px;font-size:.82rem">A step that reaches a host other than this machine or a verified domain always asks first, in every permission mode. Optionally route planning/verification to a separate model.</p>
         <label class="pb-f" style="margin:8px 0 0"><span>Planner / verifier model (optional; blank = same as chat)</span><input class="in mono" id="plannerin" spellcheck="false" placeholder="e.g. llama3.1"></label>
         <label class="pb-f" style="margin:8px 0 0"><span>Context size (num_ctx; lower = faster, default 8192)</span><input class="in mono" id="nctxin" spellcheck="false" placeholder="8192"></label>
-        <label class="pb-f" style="margin:8px 0 0"><span>Auto-answer password &mdash; typed at ssh/sudo/su prompts so the agent runs interactive commands unattended (lab creds, e.g. Kali = kali). Blank = disabled.</span><input class="in" id="autopass" type="password" spellcheck="false" placeholder="leave blank to disable"></label>
+        <label class="pb-f" style="margin:8px 0 0"><span>Saved password (Linux only). The Assistant types it when sudo or su asks on this computer, never at an SSH prompt: use an SSH key or your own terminal for that. Blank = off.</span><input class="in" id="autopass" type="password" spellcheck="false" placeholder="leave blank to disable"></label>
         <div class="btns" style="margin-top:10px"><button class="btn sm" id="autosave">Save</button><span class="run-status" id="automsg"></span></div>
       </div>
       <div class="card"><div class="lbl">About</div>

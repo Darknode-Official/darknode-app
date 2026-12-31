@@ -28,6 +28,8 @@ const { createScanLog } = require("./lib/scope/scanlog");
 const { createOwnership, instructions: ownershipSteps } = require("./lib/ownership");
 const { activeProbe } = require("./lib/scope/cmdgate");
 const sshHost = require("./lib/scope/sshhost");
+const autoPass = require("./lib/secret/autopass");
+const ttyProc = require("./lib/secret/ttyproc");
 const { listPlaybooks, preparePlaybook, nmapArgs } = require("./lib/scope/playbooks");
 const redactor = require("./lib/secret/redact");
 const { createVault, electronBackend } = require("./lib/secret/vault");
@@ -534,10 +536,11 @@ ipcMain.handle("kill", (_e, id) => { const p = procs.get(id); if (p) { try { p.k
 // ---- Agent: blocking command runner. Captures output + exit code (for the AI agent loop). ----
 // Runs an agent command in a PTY so INTERACTIVE tools work fully autonomously:
 // ssh, sudo, su, mysql -p, etc. all get a real terminal. A new SSH host key is shown to the
-// user, who decides; a changed one stops the command (lib/scope/sshhost.js). Password
-// prompts are typed from the operator-configured `autopass`. Password input is not
-// echoed by the tty, so it never lands in the captured output. Falls back to a plain pipe
-// if node-pty is unavailable.
+// user, who decides; a changed one stops the command (lib/scope/sshhost.js). The saved
+// password goes only to a real sudo, su or doas process of this computer that is waiting for
+// it, and never to ssh (lib/secret/autopass.js). Password input is not echoed by the tty, so
+// it never lands in the captured output. Falls back to a plain pipe if node-pty is
+// unavailable.
 // The scan gate runs here, in the main process, before anything is spawned, so it holds
 // whatever the renderer does (see gateAgentCommand below).
 ipcMain.handle("agent:exec", async (_e, args) => {
@@ -551,7 +554,7 @@ const agentExecRun = ({ command, cwd, timeout, autopass }) => new Promise((res) 
   _agentExec++;
   const workdir = cwd || os.homedir();
   const cap = 50000;
-  let out = "", killed = false, settled = false, answers = 0, to;
+  let out = "", killed = false, settled = false, to;
   const finish = (v) => { if (settled) return; settled = true; _agentExec = Math.max(0, _agentExec - 1); clearTimeout(to); res(v); };
   // Strip ANSI/OSC escapes + stray control chars so the model sees clean text.
   const clean = (s) => s
@@ -572,16 +575,14 @@ const agentExecRun = ({ command, cwd, timeout, autopass }) => new Promise((res) 
       stop: () => { try { process.kill(-p.pid, "SIGKILL"); } catch (_) { try { p.kill("SIGKILL"); } catch (_) {} } }, // the whole command, not only its shell
       waiting: (on) => { clearTimeout(to); if (!on && !settled) to = setTimeout(expire, limit); },
     });
+    const typer = autoPass.createTyper({ password: autopass, waiting: () => ttyProc.waiting(p.pid), write: (t) => { try { if (!settled) p.write(t); } catch (_) {} } });
     p.onData((d) => {
       guard.data(d);
       if (out.length < cap + 8000) out += d;
-      const tail = out.slice(-240);
-      if (answers < 10) {
-        if (autopass && /(?:[Pp]assword|[Pp]assphrase)(?:\s+for\s+\S+)?:\s*$/.test(tail)) { answers++; try { p.write(autopass + "\r"); } catch (_) {} }
-      }
+      typer.data(d);
     });
     // Shape the captured output once; used by both normal exit and the timeout fallback.
-    const done = (code) => { if (settled) return; asking.abort(); const changed = guard.changed(); if (changed) dialog.showMessageBox(sshHost.changedDialog(changed)).catch(() => {}); let c = [guard.note(), clean(out).trim()].filter(Boolean).join("\n\n"); if (autopass) c = c.split(autopass).join("***"); c = redactor.redactString(c); finish({ ok: true, code, killed, output: c.length > cap ? c.slice(0, cap) + "\n...[truncated]" : (c || "(no output)") }); };
+    const done = (code) => { if (settled) return; asking.abort(); const changed = guard.changed(); if (changed) dialog.showMessageBox(sshHost.changedDialog(changed)).catch(() => {}); let c = [guard.note(), typer.note(), clean(out).trim()].filter(Boolean).join("\n\n"); if (autopass) c = c.split(autopass).join("***"); c = redactor.redactString(c); finish({ ok: true, code, killed, output: c.length > cap ? c.slice(0, cap) + "\n...[truncated]" : (c || "(no output)") }); };
     p.onExit(({ exitCode }) => done(exitCode));
     const expire = () => {
       killed = true;

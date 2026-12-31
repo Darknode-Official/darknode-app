@@ -81,6 +81,52 @@ keys, GitHub token, Gmail token/refresh/client-secret, threat-intel keys) read
 through `DnSecrets.get` (sync; cache first, legacy `localStorage` only as a
 transitional fallback) and write through `DnSecrets.set` (persists to the vault).
 
+### 6. Where the saved password is typed: `lib/secret/autopass.js`, `lib/secret/ttyproc.js`
+
+The Assistant can type one saved password (Settings, Autonomy). A prompt is only text,
+and any program or server can print it, so a prompt only decides when to look. The
+password is typed when the main process finds the real sudo, su or doas of this computer
+waiting for it:
+
+- **Never for ssh.** Nothing is typed at a prompt of ssh, scp or sftp, for a password or a
+  key passphrase. ssh's own settings decide who really gets a password: another list of
+  server keys, a `ProxyCommand` to another machine, a library loaded with
+  `PKCS11Provider`. A check from outside cannot be sure of them all. The Assistant tells
+  the user to set up an SSH key or to use their own terminal.
+- **Which program.** It was started by this command, is in the foreground of its
+  terminal and is still asking. sudo, su and doas run as root, so Linux hides which file
+  they are. Three facts stand in for it: the process gained root itself, it was started
+  under that name, and its code is exactly as large as the system's file.
+- **Who else could take it.** Nothing is typed while another program is reading the same
+  terminal, or might be, or while the terminal shows what is typed. A program that opened
+  the terminal as `/dev/tty` counts too, even after it detached itself.
+- **How often.** Once per command. If the same program asks again, the Assistant is told
+  the password was typed and refused.
+
+If any of this cannot be read, nothing is typed.
+
+**Never typed, although the prompt is real:**
+
+- macOS and Windows: an app cannot check this there.
+- Linux systems that hide it: `/proc` mounted with `hidepid`, `kernel.yama.ptrace_scope`
+  2 or 3, or a sudo file that users cannot read (Fedora).
+- A processor other than x64 or arm64.
+- Next to a program that waits for several things at once (many Node programs): it cannot
+  be told what they read.
+- When a program that detached itself from every terminal, and started after the command,
+  is reading some `/dev/tty`: it cannot be told which terminal that is.
+- Programs that ask by themselves, such as `mysql -p`.
+
+**What this cannot catch:**
+
+- A program on this computer that starts reading the terminal in the moment between the
+  check and the typing. It would have to be running as the user already.
+- A program as the user that turns the terminal's echo off itself while the real su or
+  sudo reads its password from somewhere else.
+
+`test/secret/ttyproc.test.mjs` runs these cases in a real terminal on Linux, with a real
+fake SSH server too.
+
 ## One local user cannot read another's stored credentials
 
 Mechanism: `safeStorage` encrypts with a key held in the current OS user's
