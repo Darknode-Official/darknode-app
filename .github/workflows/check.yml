@@ -34,12 +34,9 @@ jobs:
           node-version: 22
       - run: npm ci
       # The terminal module is compiled here, and only loads on a Linux system at least as new
-      # as this machine. ubuntu-latest (26.04) left it dead on Ubuntu 24.04 and older.
+      # as this machine. Packaging checks the packaged copy again (afterPack in package.json).
       - if: runner.os == 'Linux'
-        run: |
-          need=$(objdump -T node_modules/node-pty/build/Release/pty.node | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
-          echo "The terminal module needs $need; the limit is GLIBC_2.35 (Ubuntu 22.04)."
-          [ "$(printf '%s\n' "$need" GLIBC_2.35 | sort -V | tail -1)" = GLIBC_2.35 ]
+        run: node scripts/check-glibc.cjs
       - run: npm test
       - run: node scripts/sync-web.mjs
       - run: npx electron-builder ${{ matrix.flag }} --dir --publish never

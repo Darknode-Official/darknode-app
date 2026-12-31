@@ -8,14 +8,34 @@ permissions:
   contents: write
 
 jobs:
+  # Makes the one draft that all three machines upload to. Left to themselves, each would make its own.
+  draft:
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          state=$(gh release list --limit 100 --json tagName,isDraft --jq ".[] | select(.tagName == \"$GITHUB_REF_NAME\") | .isDraft")
+          case "$state" in
+            true) echo "The draft is already there." ;;
+            "") gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "${GITHUB_REF_NAME#v}" --notes "" ;;
+            *) echo "$GITHUB_REF_NAME is already published. Release a new version instead."; exit 1 ;;
+          esac
+
   build:
+    needs: draft
+    if: ${{ !failure() && !cancelled() }}
     strategy:
       matrix:
         os: [ubuntu-24.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     env:
-      # electron-builder auto-publishes to the GitHub Release matching the git
-      # tag; it needs a token to upload the installers + latest*.yml metadata.
+      # electron-builder uploads the installers + latest*.yml metadata to the draft
+      # for the git tag, and needs a token for it. Nobody sees the draft until it is
+      # tested and published by hand (README, "Releasing").
+      # A run by hand, off a tag, uploads nothing.
       # The app has no auto-updater: it checks the latest release and links to it.
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       DARKNODE_WEB: ${{ github.workspace }}/_web/public
@@ -31,14 +51,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - run: npm install
+      - run: npm ci
       # The terminal module is compiled here, and only loads on a Linux system at least as new
-      # as this machine. ubuntu-latest (26.04) left it dead on Ubuntu 24.04 and older.
+      # as this machine. Packaging checks the packaged copy again (afterPack in package.json).
       - if: runner.os == 'Linux'
-        run: |
-          need=$(objdump -T node_modules/node-pty/build/Release/pty.node | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
-          echo "The terminal module needs $need; the limit is GLIBC_2.35 (Ubuntu 22.04)."
-          [ "$(printf '%s\n' "$need" GLIBC_2.35 | sort -V | tail -1)" = GLIBC_2.35 ]
+        run: node scripts/check-glibc.cjs
       # Without this client "Continue with Google" fails for everyone, so stop here if
       # the two repository secrets are missing.
       - run: node scripts/write-google-client.mjs
@@ -46,11 +63,11 @@ jobs:
           DARKNODE_GOOGLE_CLIENT_ID: ${{ secrets.DARKNODE_GOOGLE_CLIENT_ID }}
           DARKNODE_GOOGLE_CLIENT_SECRET: ${{ secrets.DARKNODE_GOOGLE_CLIENT_SECRET }}
       - if: matrix.os == 'ubuntu-24.04'
-        run: npm run dist:linux
+        run: npm run dist:linux -- --publish ${{ github.ref_type == 'tag' && 'always' || 'never' }}
       - if: matrix.os == 'windows-latest'
-        run: npm run dist:win
+        run: npm run dist:win -- --publish ${{ github.ref_type == 'tag' && 'always' || 'never' }}
       - if: matrix.os == 'macos-latest'
-        run: npm run dist:mac
+        run: npm run dist:mac -- --publish ${{ github.ref_type == 'tag' && 'always' || 'never' }}
       - uses: actions/upload-artifact@v7
         with:
           name: darknode-${{ matrix.os }}
