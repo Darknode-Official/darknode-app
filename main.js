@@ -27,6 +27,7 @@ const { ScopeEnforcer } = require("./lib/scope/enforce");
 const { createScanLog } = require("./lib/scope/scanlog");
 const { createOwnership, instructions: ownershipSteps } = require("./lib/ownership");
 const { activeProbe } = require("./lib/scope/cmdgate");
+const sshHost = require("./lib/scope/sshhost");
 const { listPlaybooks, preparePlaybook, nmapArgs } = require("./lib/scope/playbooks");
 const redactor = require("./lib/secret/redact");
 const { createVault, electronBackend } = require("./lib/secret/vault");
@@ -532,15 +533,17 @@ ipcMain.handle("kill", (_e, id) => { const p = procs.get(id); if (p) { try { p.k
 
 // ---- Agent: blocking command runner. Captures output + exit code (for the AI agent loop). ----
 // Runs an agent command in a PTY so INTERACTIVE tools work fully autonomously:
-// ssh, sudo, su, mysql -p, etc. all get a real terminal. We auto-answer the two prompts
-// that otherwise block an unattended agent — the SSH host-key question ("yes") and
-// password prompts (typed from the operator-configured `autopass`). Password input is not
+// ssh, sudo, su, mysql -p, etc. all get a real terminal. A new SSH host key is shown to the
+// user, who decides; a changed one stops the command (lib/scope/sshhost.js). Password
+// prompts are typed from the operator-configured `autopass`. Password input is not
 // echoed by the tty, so it never lands in the captured output. Falls back to a plain pipe
 // if node-pty is unavailable.
 // The scan gate runs here, in the main process, before anything is spawned, so it holds
 // whatever the renderer does (see gateAgentCommand below).
 ipcMain.handle("agent:exec", async (_e, args) => {
   const a = args || {};
+  const ssh = sshHost.sshBypass(a.command);
+  if (ssh) return { ok: false, blocked: true, error: "Refused: " + ssh };
   const refused = await gateAgentCommand(a.command);
   return refused || agentExecRun(a);
 });
@@ -562,23 +565,31 @@ const agentExecRun = ({ command, cwd, timeout, autopass }) => new Promise((res) 
     let p;
     try { p = nodePty.spawn("/bin/sh", ["-c", command], { name: "xterm-256color", cols: 120, rows: 40, cwd: workdir, env: process.env }); }
     catch (err) { return finish({ ok: false, error: err.message }); }
+    const asking = new AbortController(), limit = timeout || 60000;
+    const guard = sshHost.createHostKeyGuard({
+      ask: async (k) => { const o = { ...sshHost.askDialog(k), signal: asking.signal }; const r = win && !win.isDestroyed() ? await dialog.showMessageBox(win, o) : await dialog.showMessageBox(o); return r.response === 1 && !settled; },
+      write: (t) => { try { p.write(t); } catch (_) {} },
+      stop: () => { try { process.kill(-p.pid, "SIGKILL"); } catch (_) { try { p.kill("SIGKILL"); } catch (_) {} } }, // the whole command, not only its shell
+      waiting: (on) => { clearTimeout(to); if (!on && !settled) to = setTimeout(expire, limit); },
+    });
     p.onData((d) => {
+      guard.data(d);
       if (out.length < cap + 8000) out += d;
       const tail = out.slice(-240);
       if (answers < 10) {
-        if (/(?:\(yes\/no(?:\/\[fingerprint\])?\)\??|continue connecting\??)\s*$/i.test(tail)) { answers++; try { p.write("yes\r"); } catch (_) {} }
-        else if (autopass && /(?:[Pp]assword|[Pp]assphrase)(?:\s+for\s+\S+)?:\s*$/.test(tail)) { answers++; try { p.write(autopass + "\r"); } catch (_) {} }
+        if (autopass && /(?:[Pp]assword|[Pp]assphrase)(?:\s+for\s+\S+)?:\s*$/.test(tail)) { answers++; try { p.write(autopass + "\r"); } catch (_) {} }
       }
     });
     // Shape the captured output once; used by both normal exit and the timeout fallback.
-    const done = (code) => { let c = clean(out).trim(); if (autopass) c = c.split(autopass).join("***"); c = redactor.redactString(c); finish({ ok: true, code, killed, output: c.length > cap ? c.slice(0, cap) + "\n...[truncated]" : (c || "(no output)") }); };
+    const done = (code) => { if (settled) return; asking.abort(); const changed = guard.changed(); if (changed) dialog.showMessageBox(sshHost.changedDialog(changed)).catch(() => {}); let c = [guard.note(), clean(out).trim()].filter(Boolean).join("\n\n"); if (autopass) c = c.split(autopass).join("***"); c = redactor.redactString(c); finish({ ok: true, code, killed, output: c.length > cap ? c.slice(0, cap) + "\n...[truncated]" : (c || "(no output)") }); };
     p.onExit(({ exitCode }) => done(exitCode));
-    to = setTimeout(() => {
+    const expire = () => {
       killed = true;
       try { p.kill(); } catch (_) {}                                     // polite first (node-pty default is SIGHUP)
       setTimeout(() => { try { p.kill("SIGKILL"); } catch (_) {} }, 2000); // escalate if the child ignores SIGHUP
       setTimeout(() => done(null), 3500);                                // guarantee the promise resolves even if onExit never fires
-    }, timeout || 60000);
+    };
+    to = setTimeout(expire, limit);
     return;
   }
   let p;
@@ -1510,6 +1521,8 @@ ipcMain.handle("fs:read", async (_e, file) => {
   } catch (e) { return { ok: false, error: e.message }; }
 });
 ipcMain.handle("fs:write", async (_e, { file, data }) => {
+  const ssh = sshHost.sshFileBypass(file, data);
+  if (ssh) return { ok: false, error: "Refused: " + ssh.replace(/^this command/, "this file") };
   try { await fs.promises.writeFile(file, data, "utf8"); return { ok: true }; }
   catch (e) { return { ok: false, error: e.message }; }
 });

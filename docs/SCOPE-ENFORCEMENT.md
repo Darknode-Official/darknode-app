@@ -157,6 +157,25 @@ scanner run; a command that names no readable target (a target list file, a
 variable) is refused. The old `run` channel, which spawned a shell for the
 renderer and had no caller, is removed.
 
+### SSH host keys
+
+`lib/scope/sshhost.js` watches the output of the Assistant's commands for ssh's
+host key messages, so scp, sftp, git and rsync over ssh are covered too.
+
+- **New server:** the main process shows a dialog with the server, key type and
+  SHA-256 fingerprint. Cancel is the default. The command's time limit stops while
+  the dialog is open. Only "Trust and connect" sends `yes`; ssh saves the key.
+- **Changed key:** the command is killed, even if the user's ssh settings would let
+  it go on, and a warning names the server and the new fingerprint.
+- **Going around it:** a command that turns the check off
+  (`StrictHostKeyChecking=no` or `accept-new`, another known_hosts file,
+  `SSH_ASKPASS`) or edits the remembered keys (`ssh-keygen -R`, writing to
+  `known_hosts`) is refused. So is a file write that does the same.
+
+It does not see a script that answers ssh in a terminal of its own (`expect`), an
+ssh setting in a file passed with `-F`, or a command built at run time. The user's
+own terminal tabs are not touched: there, ssh asks as usual.
+
 ### Known limits of the command gate
 
 `lib/scope/cmdgate.js` guards the Assistant. It is not a sandbox, and it misses five things:
