@@ -108,6 +108,29 @@ npm test                       # run the unit/native-path/security test suite
 
 `DARKNODE_CLASSIC=1 npm start` opens the native tools window on its own, without the Deck.
 
+## Releasing
+
+Pushing a version tag only makes a draft, which nobody else can see. The files that get
+tested are the files that get published.
+
+1. Raise the version in a pull request, wait for green checks, and merge it.
+2. Tag the merge commit `v<version>` and push the tag. `build.yml` builds on all three
+   systems and uploads to one draft release.
+3. Check that the draft has all 11 files: AppImage, deb, exe, dmg, mac zip, their
+   block maps (exe, dmg and zip), and `latest.yml`, `latest-linux.yml` and `latest-mac.yml`.
+4. Download the files from the draft and test those exact files:
+   - Ubuntu 24.04, both the deb and the AppImage: a live terminal opens, real `sudo` works,
+     a fake `sudo` prompt and an SSH password prompt get nothing, a new SSH server asks
+     first, a changed key is blocked, and `ssh -F` is refused.
+   - Ubuntu 22.04 or Debian 12: the app starts and a live terminal opens.
+   - macOS and Windows: the app starts.
+5. Write the release notes, then publish that same draft:
+   `gh release edit v<version> --draft=false --latest`. Do not build again or re-run the
+   workflow after testing: that replaces the tested files.
+6. Check that darknode.ai shows the new version, and that its checksums match the tested files.
+
+If anything fails, leave the draft unpublished, fix the fault, and release the next version.
+
 ## Status
 
 Active. The VM runner creates qcow2 disks and boots VMs from a chosen ISO directly
