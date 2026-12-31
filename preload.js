@@ -69,7 +69,7 @@ contextBridge.exposeInMainWorld("darknode", {
   sysinfo: () => ipcRenderer.invoke("sysinfo"),
   kill: (id) => ipcRenderer.invoke("kill", id),
   which: (name) => ipcRenderer.invoke("which", name),
-  agentExec: (command, cwd, timeout, autopass) => ipcRenderer.invoke("agent:exec", { command, cwd, timeout, autopass }),
+  agentExec: (command, cwd, timeout, autopass, passHosts) => ipcRenderer.invoke("agent:exec", { command, cwd, timeout, autopass, passHosts }),
   ollama: (path, body) => ipcRenderer.invoke("ollama", { path, body }),
   ollamaStream: (id, body) => ipcRenderer.invoke("ollama:stream", { id, body }),
   ollamaCancel: (id) => ipcRenderer.invoke("ollama:cancel", id),

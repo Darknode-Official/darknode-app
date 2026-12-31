@@ -81,6 +81,21 @@ keys, GitHub token, Gmail token/refresh/client-secret, threat-intel keys) read
 through `DnSecrets.get` (sync; cache first, legacy `localStorage` only as a
 transitional fallback) and write through `DnSecrets.set` (persists to the vault).
 
+### 6. Where the saved password is typed: `lib/secret/autopass.js`
+
+The Assistant can type one saved password (Settings, Autonomy). A prompt is only
+text, and a server can print any text, so each kind of prompt has its own rule:
+
+- **SSH:** only at ssh's own `user@host's password:` (or `(user@host) Password:`),
+  only for a `user@host` the user listed in Settings, only when the command names
+  that host, and once per command. The list is empty until the user fills it in, also
+  for people who saved a password before it existed. Key passphrases are never typed.
+- **sudo, su, doas on this computer:** typed as before, but not in a command that
+  also runs ssh, telnet, nc or a similar program, because the other machine could
+  show a fake prompt.
+
+A script file that runs ssh inside is not seen by the second rule.
+
 ## One local user cannot read another's stored credentials
 
 Mechanism: `safeStorage` encrypts with a key held in the current OS user's
