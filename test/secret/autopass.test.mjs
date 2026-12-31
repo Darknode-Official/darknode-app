@@ -1,39 +1,59 @@
-// The Assistant's saved password is typed only at local sudo/su prompts, and at ssh
-// prompts for the servers the user listed.
+// The Assistant's saved password is typed only into the real program that is waiting for
+// it. test/secret/ttyproc.test.mjs checks how that program is found.
 import { test, group, assert } from "../harness.mjs";
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 const A = createRequire(import.meta.url)("../../lib/secret/autopass.js");
-const SSH = "Warning: Permanently added 'lab1'.\r\nroot@lab1's password: ", KBD = "(root@lab1) Password: ";
+const SSH = "Warning: Permanently added 'lab1'.\r\nroot@lab1's password: ", KBD = "(root@lab1) Password: ", SUDO = "[sudo] password for me: ";
+const ssh = (target, pid = 7) => ({ pid, kind: "ssh", target }), sudo = { pid: 8, kind: "sudo", target: "" }, su = { pid: 9, kind: "su", target: "" };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 group("secret.autopass: where the saved password goes", () => {
-  test("ssh: never without a listed server", () => {
-    for (const h of ["", [], "root@lab2", "lab1", "admin@lab1", undefined]) for (const p of [SSH, KBD]) assert.notOk(A.mayType("ssh root@lab1 id", p, h), String(h));
+  test("no real program waiting: never typed, whatever the text says", () => {
+    for (const t of [SSH, KBD, SUDO, "Password: ", "doas (me@pc) password: "]) assert.notOk(A.mayType(null, t, "root@lab1"), t);
   });
-  test("ssh: typed for a listed server, in both of ssh's prompt forms", () => {
-    for (const p of [SSH, KBD]) { assert.ok(A.mayType("ssh root@lab1 id", p, "x@y\nroot@lab1")); assert.ok(A.mayType("scp a ROOT@LAB1:/tmp", p, "Root@Lab1")); }
-    assert.ok(A.mayType("ssh root@10.0.0.5", "root@10.0.0.5's password: ", "root@10.0.0.5"));
+  test("ssh: only for a listed server, in both of ssh's prompt forms", () => {
+    for (const p of [SSH, KBD]) { assert.ok(A.mayType(ssh("root@lab1"), p, "x@y\nRoot@Lab1")); for (const h of ["", [], "root@lab2", "lab1", "admin@lab1", undefined]) assert.notOk(A.mayType(ssh("root@lab1"), p, h), String(h)); }
   });
-  test("another server cannot ask for a listed server's password", () => {
-    for (const c of ["ssh evil", "ssh root@lab10", "ssh lab1.evil.example", "ssh notlab1"]) assert.notOk(A.mayType(c, SSH, "root@lab1"), c);
+  test("ssh evil.example good.example: another server's prompt gets nothing", () => {
+    const t = "root@good.example's password: ";
+    assert.notOk(A.mayType(ssh("root@evil.example"), t, "root@good.example"));
+    assert.notOk(A.mayType(ssh("root@evil.example"), "root@evil.example's password: ", "root@good.example"));
+    assert.notOk(A.mayType(ssh("guest@good.example"), t, "root@good.example"), "another account on the same server");
+    assert.notOk(A.mayType(sudo, t, "root@good.example")); assert.notOk(A.mayType(ssh("root@good.example"), SUDO, "root@good.example"));
   });
-  test("a server cannot get it with a sudo or plain prompt", () => {
-    for (const c of ["ssh lab1", "ssh -t root@lab1 sudo id", "sudo ssh lab1", "nc evil 23; sudo id", "/usr/bin/ssh lab1 su", "telnet evil; su", "sudo -u bob ssh evil", "sudo -E env A=1 ssh evil", "sudo timeout 60 /usr/bin/ssh evil", "sh -c 'ssh evil'; sudo id", "cd /x && ssh evil && sudo id", "true;ssh evil;sudo id"])
-      for (const p of ["Password: ", "[sudo] password for root: "]) assert.notOk(A.mayType(c, p, "root@lab1"), c + " / " + p);
+  test("sudo and su get it only at their own prompt", () => {
+    assert.ok(A.mayType(sudo, SUDO, "")); assert.ok(A.mayType(sudo, "x\r\n\x1b[1m[sudo: authenticate] Password: \x1b[0m", "")); assert.ok(A.mayType(su, "Password: ", ""));
+    for (const [w, t] of [[su, SUDO], [sudo, "Password for root@//evil/share: "], [sudo, "Enter the password of your bank: "], [su, "the password: is"], [{ kind: "constructor" }, SUDO]]) assert.notOk(A.mayType(w, t, ""), t);
   });
-  test("sudo and su on this computer still work", () => {
-    assert.ok(A.mayType("sudo timeout 60 tcpdump -i vboxnet0", "[sudo] password for me: ", "")); assert.ok(A.mayType("su -c id", "Password: ", "")); assert.ok(A.mayType("cd x && sudo -k id", "a\r\n\x1b[1m[sudo] password for me: \x1b[0m", ""));
-  });
-  test("naming ssh is not running it", () => {
-    for (const c of ["sudo systemctl restart ssh", "sudo apt install -y rsync curl", "sudo cat /etc/ssh/sshd_config", "sudo docker ps", "ls ~/.ssh; sudo id", "grep ssh f | sudo tee g"]) assert.ok(A.mayType(c, "[sudo] password for me: ", ""), c);
-  });
-  test("other prompts get nothing", () => {
-    for (const [c, p] of [["cat f", "Password: "], ["./summary.sh", "Password: "], ["ssh lab1", "Enter passphrase for key '/home/t/k': "], ["sudo x", "Enter the password of your bank: "], ["sudo x", "the password: is"], ["mysql -p", "Enter password: "]]) assert.notOk(A.mayType(c, p, "root@lab1"), c);
-  });
+  test("key passphrases get nothing", () => assert.notOk(A.mayType(ssh("root@lab1"), "Enter passphrase for key '/home/t/k': ", "root@lab1")));
   test("the list keeps only user@host", () => assert.deepEqual(A.parseHosts("a@b, c@D.e\n junk;a@b 'x@y"), ["a@b", "c@d.e"]));
-  test("the app passes the list, and the old catch-all prompt match is gone", () => {
+
+  const typer = (found, hosts = "root@lab1", password = "pw") => { const sent = []; const t = A.createTyper({ password, hosts, pause: 1, waiting: async () => (typeof found === "function" ? found() : found), write: (x) => sent.push(x) }); return { t, sent }; };
+  test("typed once; asked again by the same program means it was refused, and the message says so", async () => {
+    for (const [w, p, name] of [[ssh("root@lab1"), SSH, "root@lab1"], [sudo, SUDO, "this computer"]]) {
+      const { t, sent } = typer(w); t.data(p); await sleep(20); assert.deepEqual(sent, ["pw\r"]); assert.equal(t.note(), "");
+      t.data("\r\nSorry, try again.\r\n" + p); await sleep(20); assert.equal(sent.length, 1);
+      assert.ok(t.note().includes("was typed for " + name + ", and it was refused") && !/did not type/.test(t.note()), t.note());
+    }
+  });
+  test("a second program asking for the same password is not called a refusal", async () => {
+    let pid = 1; const { t, sent } = typer(() => ssh("root@lab1", pid)); t.data(SSH); await sleep(20); pid = 2; t.data("\r\nok\r\n" + SSH); await sleep(20);
+    assert.equal(sent.length, 1); assert.ok(/once per command/.test(t.note()) && !/refused/.test(t.note()), t.note());
+  });
+  test("not typed: the reason is given", async () => {
+    let r = typer(null); r.t.data(SUDO); await sleep(60); assert.ok(!r.sent.length && /could not confirm that sudo or su itself was waiting/.test(r.t.note()));
+    r = typer(ssh("root@lab1"), ""); r.t.data(SSH); await sleep(60); assert.ok(!r.sent.length && /did not type one/.test(r.t.note()));
+    r = typer(null, "", ""); r.t.data(SUDO); await sleep(20); assert.equal(r.t.note(), "", "no saved password: nothing to say");
+  });
+  test("a check that fails, or text that moves on during it, types nothing", async () => {
+    let r = typer(() => { throw new Error("x"); }); r.t.data(SUDO); await sleep(60); assert.equal(r.sent.length, 0);
+    r = typer(async () => { await sleep(15); return sudo; }); r.t.data(SUDO); await sleep(5); r.t.data("\r\nHello, type your name: "); await sleep(60); assert.equal(r.sent.length, 0);
+  });
+  test("a program that starts to wait just after its prompt is still found", async () => { let n = 0; const { t, sent } = typer(() => (++n > 3 ? sudo : null)); t.data("[sudo] pass"); t.data("word for me: "); await sleep(60); assert.equal(sent.length, 1); });
+  test("the app uses the check, and nothing else types the password", () => {
     const r = (f) => readFileSync(new URL("../../" + f, import.meta.url), "utf8"), main = r("main.js"), app = r("renderer/app.js");
-    assert.ok(main.includes("autoPass.mayType(command, tail, passHosts)") && !/\[Pp\]assphrase/.test(main)); assert.equal(main.split("p.write(autopass").length, 2);
+    assert.ok(main.includes("waiting: () => ttyProc.waiting(p.pid)") && main.includes("typer.data(d);") && main.includes("typer.note()")); assert.equal(main.split("p.write(autopass").length, 1);
     assert.equal(app.split('"s_auto_pass_hosts", "")').length, 7); assert.ok(r("preload.js").includes("autopass, passHosts })")); assert.ok(app.includes('id="autopasshosts"'));
   });
 });

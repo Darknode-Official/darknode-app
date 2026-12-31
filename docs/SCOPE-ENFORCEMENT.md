@@ -173,7 +173,8 @@ host key messages, so scp, sftp, git and rsync over ssh are covered too.
   `known_hosts`) is refused. So is a file write that does the same.
 
 It does not see a script that answers ssh in a terminal of its own (`expect`), an
-ssh setting in a file passed with `-F`, or a command built at run time. The user's
+ssh setting in a file passed with `-F`, a tool that turns the check off when it starts
+ssh itself (`vagrant ssh`), or a command built at run time. The user's
 own terminal tabs are not touched: there, ssh asks as usual.
 
 ### Known limits of the command gate

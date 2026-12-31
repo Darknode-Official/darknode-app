@@ -81,20 +81,50 @@ keys, GitHub token, Gmail token/refresh/client-secret, threat-intel keys) read
 through `DnSecrets.get` (sync; cache first, legacy `localStorage` only as a
 transitional fallback) and write through `DnSecrets.set` (persists to the vault).
 
-### 6. Where the saved password is typed: `lib/secret/autopass.js`
+### 6. Where the saved password is typed: `lib/secret/autopass.js`, `lib/secret/ttyproc.js`
 
-The Assistant can type one saved password (Settings, Autonomy). A prompt is only
-text, and a server can print any text, so each kind of prompt has its own rule:
+The Assistant can type one saved password (Settings, Autonomy). A prompt is only text,
+and any program or server can print it, so a prompt only decides when to look. The
+password is typed when the main process finds the real program waiting for it:
 
-- **SSH:** only at ssh's own `user@host's password:` (or `(user@host) Password:`),
-  only for a `user@host` the user listed in Settings, only when the command names
-  that host, and once per command. The list is empty until the user fills it in, also
-  for people who saved a password before it existed. Key passphrases are never typed.
-- **sudo, su, doas on this computer:** typed as before, but not in a command that
-  also runs ssh, telnet, nc or a similar program, because the other machine could
-  show a fake prompt.
+- **Which program.** It was started by this command, is in the foreground of its
+  terminal and is still asking. ssh must be the file `/usr/bin/ssh`, read from
+  `/proc/PID/exe`. For sudo, su and doas Linux hides that name, because they run as root,
+  so three facts stand in for it: the process gained root itself, it was started under
+  that name, and its code is exactly as large as the system's file.
+- **Which server (ssh).** Only a `user@host` the user listed in Settings. It is read from
+  that process's own arguments with `ssh -G`, never from the command text, and must match
+  the prompt. ssh with its host key check turned off gets nothing. The list starts empty.
+  Key passphrases are never typed.
+- **Who else could take it.** Nothing is typed while another program is reading the same
+  terminal, or might be, or while the terminal shows what is typed.
+- **How often.** Once per command for each server and once for this computer. If the same
+  program asks again, the Assistant is told the password was typed and refused.
 
-A script file that runs ssh inside is not seen by the second rule.
+If any of this cannot be read, nothing is typed.
+
+**Never typed, although the prompt is real:**
+
+- macOS and Windows: an app cannot check this there.
+- Linux systems that hide it: `/proc` mounted with `hidepid`, `kernel.yama.ptrace_scope`
+  2 or 3, or a sudo file that users cannot read (Fedora).
+- A processor other than x64 or arm64.
+- ssh through a jump host (`-J`), or next to a program that waits for several things at
+  once (many Node programs): it cannot be told what they read.
+- Programs that ask by themselves, such as `mysql -p`.
+
+**What this cannot catch:**
+
+- A program on this computer that starts reading the terminal in the moment between the
+  check and the typing. It would have to be running as the user already.
+- A program as the user that turns the terminal's echo off itself while the real su or
+  sudo reads its password from somewhere else.
+- A server on the user's list that is itself hostile. It is meant to get this password.
+- `vagrant ssh` and similar tools start the real ssh with its host key check off. The
+  password is not typed there, but the host key question does not appear either
+  (`docs/SCOPE-ENFORCEMENT.md`).
+
+`test/secret/ttyproc.test.mjs` runs these cases in a real terminal on Linux.
 
 ## One local user cannot read another's stored credentials
 
