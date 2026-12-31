@@ -9,6 +9,7 @@ permissions:
 
 jobs:
   check:
+    name: check (${{ matrix.os }}, ${{ matrix.flag }})
     strategy:
       fail-fast: false
       matrix:
@@ -16,7 +17,8 @@ jobs:
           - { os: ubuntu-latest, flag: --linux }
           - { os: windows-latest, flag: --win }
           - { os: macos-latest, flag: --mac --universal }
-    runs-on: ${{ matrix.os }}
+    # Same Linux machine as build.yml. The check keeps its name, because main requires it by name.
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && 'ubuntu-24.04' || matrix.os }}
     env:
       DARKNODE_WEB: ${{ github.workspace }}/_web/public
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
@@ -31,6 +33,10 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
+      # The terminal module is compiled here, and only loads on a Linux system at least as new
+      # as this machine. Packaging checks the packaged copy again (afterPack in package.json).
+      - if: runner.os == 'Linux'
+        run: node scripts/check-glibc.cjs
       - run: npm test
       - run: node scripts/sync-web.mjs
       - run: npx electron-builder ${{ matrix.flag }} --dir --publish never

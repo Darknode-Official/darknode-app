@@ -41,6 +41,7 @@
   "build": {
     "appId": "ai.darknode.console",
     "productName": "Darknode",
+    "afterPack": "./scripts/check-glibc.cjs",
     "directories": {
       "buildResources": "build"
     },
@@ -83,7 +84,7 @@
         "provider": "github",
         "owner": "Darknode-Official",
         "repo": "darknode-app",
-        "releaseType": "release"
+        "releaseType": "draft"
       }
     ]
   },
