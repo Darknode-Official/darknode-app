@@ -97,7 +97,8 @@ password is typed when the main process finds the real program waiting for it:
   the prompt. ssh with its host key check turned off gets nothing. The list starts empty.
   Key passphrases are never typed.
 - **Who else could take it.** Nothing is typed while another program is reading the same
-  terminal, or might be, or while the terminal shows what is typed.
+  terminal, or might be, or while the terminal shows what is typed. A program that opened
+  the terminal as `/dev/tty` counts too, even after it detached itself.
 - **How often.** Once per command for each server and once for this computer. If the same
   program asks again, the Assistant is told the password was typed and refused.
 
@@ -111,6 +112,8 @@ If any of this cannot be read, nothing is typed.
 - A processor other than x64 or arm64.
 - ssh through a jump host (`-J`), or next to a program that waits for several things at
   once (many Node programs): it cannot be told what they read.
+- When a program that detached itself from every terminal, and started after the command,
+  is reading some `/dev/tty`: it cannot be told which terminal that is.
 - Programs that ask by themselves, such as `mysql -p`.
 
 **What this cannot catch:**
