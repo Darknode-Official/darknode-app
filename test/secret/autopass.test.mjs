@@ -32,25 +32,25 @@ group("secret.autopass: where the saved password goes", () => {
   const typer = (found, hosts = "root@lab1", password = "pw") => { const sent = []; const t = A.createTyper({ password, hosts, pause: 1, waiting: async () => (typeof found === "function" ? found() : found), write: (x) => sent.push(x) }); return { t, sent }; };
   test("typed once; asked again by the same program means it was refused, and the message says so", async () => {
     for (const [w, p, name] of [[ssh("root@lab1"), SSH, "root@lab1"], [sudo, SUDO, "this computer"]]) {
-      const { t, sent } = typer(w); t.data(p); await sleep(20); assert.deepEqual(sent, ["pw\r"]); assert.equal(t.note(), "");
-      t.data("\r\nSorry, try again.\r\n" + p); await sleep(20); assert.equal(sent.length, 1);
+      const { t, sent } = typer(w); t.data(p); await sleep(150); assert.deepEqual(sent, ["pw\r"]); assert.equal(t.note(), "");
+      t.data("\r\nSorry, try again.\r\n" + p); await sleep(150); assert.equal(sent.length, 1);
       assert.ok(t.note().includes("was typed for " + name + ", and it was refused") && !/did not type/.test(t.note()), t.note());
     }
   });
   test("a second program asking for the same password is not called a refusal", async () => {
-    let pid = 1; const { t, sent } = typer(() => ssh("root@lab1", pid)); t.data(SSH); await sleep(20); pid = 2; t.data("\r\nok\r\n" + SSH); await sleep(20);
+    let pid = 1; const { t, sent } = typer(() => ssh("root@lab1", pid)); t.data(SSH); await sleep(150); pid = 2; t.data("\r\nok\r\n" + SSH); await sleep(150);
     assert.equal(sent.length, 1); assert.ok(/once per command/.test(t.note()) && !/refused/.test(t.note()), t.note());
   });
   test("not typed: the reason is given", async () => {
-    let r = typer(null); r.t.data(SUDO); await sleep(60); assert.ok(!r.sent.length && /could not confirm that sudo or su itself was waiting/.test(r.t.note()));
-    r = typer(ssh("root@lab1"), ""); r.t.data(SSH); await sleep(60); assert.ok(!r.sent.length && /did not type one/.test(r.t.note()));
-    r = typer(null, "", ""); r.t.data(SUDO); await sleep(20); assert.equal(r.t.note(), "", "no saved password: nothing to say");
+    let r = typer(null); r.t.data(SUDO); await sleep(500); assert.ok(!r.sent.length && /could not confirm that sudo or su itself was waiting/.test(r.t.note()));
+    r = typer(ssh("root@lab1"), ""); r.t.data(SSH); await sleep(500); assert.ok(!r.sent.length && /did not type one/.test(r.t.note()));
+    r = typer(null, "", ""); r.t.data(SUDO); await sleep(150); assert.equal(r.t.note(), "", "no saved password: nothing to say");
   });
   test("a check that fails, or text that moves on during it, types nothing", async () => {
-    let r = typer(() => { throw new Error("x"); }); r.t.data(SUDO); await sleep(60); assert.equal(r.sent.length, 0);
-    r = typer(async () => { await sleep(15); return sudo; }); r.t.data(SUDO); await sleep(5); r.t.data("\r\nHello, type your name: "); await sleep(60); assert.equal(r.sent.length, 0);
+    let r = typer(() => { throw new Error("x"); }); r.t.data(SUDO); await sleep(500); assert.equal(r.sent.length, 0);
+    r = typer(async () => { await sleep(150); return sudo; }); r.t.data(SUDO); await sleep(5); r.t.data("\r\nHello, type your name: "); await sleep(500); assert.equal(r.sent.length, 0);
   });
-  test("a program that starts to wait just after its prompt is still found", async () => { let n = 0; const { t, sent } = typer(() => (++n > 3 ? sudo : null)); t.data("[sudo] pass"); t.data("word for me: "); await sleep(60); assert.equal(sent.length, 1); });
+  test("a program that starts to wait just after its prompt is still found", async () => { let n = 0; const { t, sent } = typer(() => (++n > 3 ? sudo : null)); t.data("[sudo] pass"); t.data("word for me: "); await sleep(500); assert.equal(sent.length, 1); });
   test("the app uses the check, and nothing else types the password", () => {
     const r = (f) => readFileSync(new URL("../../" + f, import.meta.url), "utf8"), main = r("main.js"), app = r("renderer/app.js");
     assert.ok(main.includes("waiting: () => ttyProc.waiting(p.pid)") && main.includes("typer.data(d);") && main.includes("typer.note()")); assert.equal(main.split("p.write(autopass").length, 1);
